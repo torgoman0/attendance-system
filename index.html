@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>نظام إدارة أجهزة البصمة المتعددة ZKTeco المدمج مع التلجرام</title>
+<style>
+html,body{margin:0;padding:0;background:#0F172A;color:#F8FAFC;font-family:"Segoe UI","Tahoma",Arial,sans-serif}
+</style>
+</head>
+<body>
+<script>
+/* ===== storage layer: local browser storage now, swappable to Supabase later ===== */
+var Store={
+  mode:'local',
+  key:'att-v5',
+  read:function(){
+    try{
+      if(this.mode==='supabase'&&window.SB)return null;
+      var raw=localStorage.getItem(this.key);
+      return raw?JSON.parse(raw):null;
+    }catch(e){return null}
+  },
+  write:function(o){
+    try{localStorage.setItem(this.key,JSON.stringify(o));return true}catch(e){return false}
+  },
+  exportText:function(){return JSON.stringify(S,null,1)},
+  importText:function(txt){
+    var o=JSON.parse(txt);
+    if(!o)throw new Error('bad backup');
+    return o;
+  }
+};
+window.Store=Store;
+var S=null;
+function blank(){return {emps:[],punches:[],devices:[],sched:{},ui:{},tg:{token:'',chat:'',poll:3,live:false,bot:false}}}
+function load(){var o=Store.read();if(!o)return false;S=o;return true}
+function save(){Store.write(S)}
+window.save=save; window.load=load;
+if(!load())S=blank();
+S.emps=S.emps||[];S.punches=S.punches||[];S.devices=S.devices||[];S.sched=S.sched||{};S.ui=S.ui||{};
+</script>
+<script>
+/* ===== v5: واجهة مطابقة لبرنامج أحمد (7 تابات) ===== */
+(function(){
+var CSS=`
+:root{--bg:#0F172A;--panel:#1E293B;--bd:#334155;--bd2:#475569;--tx:#F8FAFC;--mu:#94A3B8;--mu2:#64748B;
+--ac:#38BDF8;--blue:#2563EB;--blue2:#3B82F6;--grn:#10B981;--red:#EF4444;--amb:#F59E0B}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--tx);font-family:'Segoe UI',Tahoma,Arial,sans-serif;font-size:13px;margin:0}
+#v5{min-height:100vh;padding:16px}
+.hdr{background:linear-gradient(90deg,#1E3A8A,#1E293B);border:1px solid var(--bd);border-radius:10px;padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.hdr .t{font-size:17px;font-weight:700;color:#fff}
+.hdr .s{font-size:12px;color:var(--mu);margin-top:3px}
+.badge{background:#334155;color:#F1F5F9;font-weight:700;padding:6px 14px;border-radius:12px;font-size:12px}
+.badge.ok{background:#064E3B;color:#A7F3D0;border:1px solid #059669}
+.badge.bad{background:#7F1D1D;color:#FECACA;border:1px solid #DC2626}
+.tabs{display:flex;gap:6px;margin:14px 0 0;flex-wrap:wrap}
+.tabs button{background:var(--bg);color:var(--mu);border:1px solid var(--bd);border-bottom:none;border-radius:8px 8px 0 0;padding:10px 16px;font:inherit;font-weight:700;font-size:13px;cursor:pointer}
+.tabs button.on{background:var(--panel);color:var(--ac);border-bottom:3px solid var(--ac)}
+.pane{background:var(--panel);border:1px solid var(--bd);border-radius:0 8px 8px 8px;padding:14px}
+.grp{border:1px solid var(--bd);border-radius:8px;background:var(--panel);padding:12px 14px;margin-bottom:12px}
+.grp>h3{color:var(--ac);font-size:13px;margin:-4px 0 10px;font-weight:700}
+.row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label{font-size:11px;color:var(--mu)}
+input,select,textarea{background:var(--bg);color:var(--tx);border:1px solid var(--bd2);border-radius:6px;padding:7px 9px;font:inherit;font-size:13px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--ac)}
+input[type=date]{direction:ltr}
+button.b{background:var(--blue);color:#fff;border:none;border-radius:6px;padding:9px 16px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+button.b:hover{background:var(--blue2)}
+button.b.sec{background:#334155;color:#E2E8F0}
+button.b.sec:hover{background:#475569}
+button.b.sm{padding:5px 10px;font-size:12px}
+button.b:disabled{background:#475569;color:var(--mu);cursor:default}
+.cards{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.card{background:var(--panel);border:1px solid var(--bd);border-top:3px solid var(--ac);border-radius:8px;padding:10px 12px;min-width:170px;flex:1}
+.card.g{border-top-color:var(--grn)}.card.r{border-top-color:var(--red)}.card.b{border-top-color:#3B82F6}.card.a{border-top-color:var(--amb)}
+.card .ct{color:var(--mu);font-size:11px}
+.card .cv{color:var(--tx);font-size:16px;font-weight:700;margin-top:3px}
+.card .cs{color:var(--mu2);font-size:10px;margin-top:2px}
+.subtabs{display:flex;gap:6px;margin-bottom:10px}
+.subtabs button{background:var(--bg);color:var(--mu);border:1px solid var(--bd);border-radius:6px;padding:8px 14px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.subtabs button.on{background:#1E293B;color:var(--ac);border-color:var(--ac)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{background:#172033;color:var(--mu);text-align:right;padding:8px 10px;border-bottom:1px solid var(--bd);font-size:12px;white-space:nowrap;position:sticky;top:0}
+td{padding:7px 10px;border-bottom:1px solid #26344a}
+tbody tr:nth-child(even){background:#1b2740}
+tbody tr:hover{background:#24365a}
+.wrap{max-height:430px;overflow:auto;border:1px solid var(--bd);border-radius:8px}
+.n{text-align:left;direction:ltr;font-variant-numeric:tabular-nums}
+.zero{color:var(--mu2);text-align:center;padding:18px}
+.tiny{font-size:11px;color:var(--mu2);line-height:1.6}
+.log{background:#0B1220;border:1px solid var(--bd);border-radius:8px;height:170px;overflow:auto;padding:10px;font-size:12px;direction:ltr;text-align:left;color:#94E2D5;font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--tx);margin:3px 0}
+.chk input{width:15px;height:15px;accent-color:var(--blue)}
+.list{display:flex;flex-wrap:wrap;gap:8px}
+.pill{background:#0B1220;border:1px solid var(--bd2);border-radius:20px;padding:5px 12px;font-size:12px;display:flex;align-items:center;gap:7px}
+.modal{position:fixed;inset:0;background:rgba(2,6,23,.72);display:flex;align-items:center;justify-content:center;z-index:50}
+.modal .box{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:18px;min-width:420px;max-width:92vw;max-height:90vh;overflow:auto}
+.modal h2{font-size:15px;color:var(--ac);margin:0 0 12px}
+.msg{background:#0B1220;border:1px solid var(--bd2);border-radius:8px;padding:10px 12px;font-size:12px;color:#CBD5E1;line-height:1.7;margin-bottom:10px}
+.msg.warn{border-color:#B45309;background:#291A05;color:#FDE68A}
+.msg.ok{border-color:#047857;background:#052e22;color:#A7F3D0}
+`;
+function st(){var s=document.createElement('style');s.textContent=CSS;document.head.appendChild(s)}
+function el(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function pad(n){return (n<10?'0':'')+n}
+function todayKey(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function addDays(key,n){var p=key.split('-'),d=new Date(+p[0],+p[1]-1,+p[2]);d.setDate(d.getDate()+n);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function hhmm(m){if(m==null)return '—';m=Math.round(m);var h=Math.floor(m/60)%24,mm=m%60;return pad(h)+':'+pad(mm)}
+function dmy(key){var p=String(key).split('-');return p[2]+'/'+p[1]+'/'+p[0]}
+function wdName(key){var p=key.split('-'),d=new Date(+p[0],+p[1]-1,+p[2]);return ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'][d.getDay()]}
+function csv(rows,name){var t='\ufeff'+rows.map(function(r){return r.map(function(c){var v=String(c==null?'':c);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')}).join('\r\n');
+  var b=new Blob([t],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();a.remove()}
+function devices(){S.devices=S.devices||[];if(!S.devices.length)S.devices.push({id:'d1',name:'جهاز البصمة',ip:'192.168.1.100',port:4370,key:'',location:'',enabled:true});return S.devices}
+function devName(id){var d=devices().filter(function(x){return x.id===id})[0];return d?d.name:'—'}
+function sched(code){S.sched=S.sched||{};if(!S.sched[code])S.sched[code]={in:'08:30',out:'16:30',grace:15,phone:'',chat:''};return S.sched[code]}
+function tg(){S.tg=S.tg||{token:'',chat:'',poll:3,live:false,bot:false};return S.tg}
+function local(){return location.hostname==='127.0.0.1'||location.hostname==='localhost'}
+function api(){return local()?'':'http://127.0.0.1:8765'}
+window.V5={};
+
+/* ================= shell ================= */
+var TABS=[
+ {id:'daily',  t:'📋 الحضور والغياب اليومي الموحد (مجموع البصمات)'},
+ {id:'devices',t:'🖥️ إدارة أجهزة البصمة (المتعددة)'},
+ {id:'extract',t:'📥 سحب ودمج البيانات من كافة الأجهزة'},
+ {id:'search', t:'🔍 استعراض الحركات وفلترة بالاسم'},
+ {id:'emp',    t:'👤 تقرير حضور وغياب موظف محدد'},
+ {id:'sched',  t:'👥 مواعيد الموظفين وربط التلجرام'},
+ {id:'tg',     t:'📱 ربط التلجرام وكيبورد الأزرار'}
+];
+var cur='daily', helperOn=false, helperInfo=null;
+
+function shell(){
+  var host=document.createElement('div'); host.id='v5';
+  host.innerHTML='<div class="hdr"><div style="flex:1"><div class="t">نظام إدارة أجهزة البصمة المتعددة ZKTeco المدمج مع التلجرام</div>'
+    +'<div class="s">إدارة أجهزة متعددة | سحب ودمج حركات البصمات | تقارير الحضور والغياب اليومية الموحدة | كيبورد أزرار بالتلجرام</div></div>'
+    +'<span class="badge" id="bdDev">الأجهزة: 0 مضافة</span>'
+    +'<span class="badge" id="bdTg">التلجرام: متوقف</span>'
+    +'<span class="badge ok" id="bdSys">النظام: جاهز</span></div>'
+    +'<div class="tabs" id="v5tabs">'+TABS.map(function(t){return '<button data-tab="'+t.id+'">'+t.t+'</button>'}).join('')+'</div>'
+    +'<div class="pane" id="v5pane"></div>';
+  document.body.innerHTML=''; document.body.appendChild(host);
+  el('v5tabs').addEventListener('click',function(ev){
+    var b=ev.target.closest('button[data-tab]'); if(!b)return; go(b.getAttribute('data-tab'));
+  });
+  refreshBadges();
+}
+function go(id){
+  cur=id;
+  Array.prototype.forEach.call(document.querySelectorAll('#v5tabs button'),function(b){b.classList.toggle('on',b.getAttribute('data-tab')===id)});
+  var p=el('v5pane'); p.innerHTML='';
+  ({daily:tabDaily,devices:tabDevices,extract:tabExtract,search:tabSearch,emp:tabEmp,sched:tabSched,tg:tabTg})[id](p);
+}
+function refreshBadges(){
+  if(el('bdDev'))el('bdDev').textContent='الأجهزة: '+devices().length+' مضافة';
+  if(el('bdTg')){var t=tg();el('bdTg').textContent='التلجرام: '+(t.token&&t.chat?'مربوط':'متوقف');el('bdTg').className='badge'+(t.token&&t.chat?' ok':'')}
+  if(el('bdSys')){el('bdSys').textContent='النظام: '+(helperOn?'الأداة متصلة':'جاهز');el('bdSys').className='badge '+(helperOn?'ok':'')}
+}
+function modal(title,html,onOk,okText){
+  var m=document.createElement('div');m.className='modal';
+  m.innerHTML='<div class="box"><h2>'+esc(title)+'</h2><div id="mbody">'+html+'</div>'
+   +'<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="b sec" id="mCancel">إغلاق</button>'
+   +(onOk?'<button class="b" id="mOk">'+(okText||'تنفيذ')+'</button>':'')+'</div></div>';
+  document.body.appendChild(m);
+  m.querySelector('#mCancel').onclick=function(){m.remove()};
+  if(onOk)m.querySelector('#mOk').onclick=function(){if(onOk(m)!==false)m.remove()};
+  return m;
+}
+
+/* ================= punch index ================= */
+function pIndex(){
+  var idx={};
+  (S.punches||[]).forEach(function(p){
+    var t=String(p.t||''),d=t.slice(0,10),hm=t.slice(11,16);
+    if(d.length!==10||hm.length!==5)return;
+    var mins=(+hm.slice(0,2))*60+(+hm.slice(3,5));
+    var c=String(p.c);
+    idx[c]=idx[c]||{}; (idx[c][d]=idx[c][d]||[]).push({min:mins,dev:p.dev||'',hm:hm});
+  });
+  Object.keys(idx).forEach(function(c){Object.keys(idx[c]).forEach(function(d){idx[c][d].sort(function(a,b){return a.min-b.min})})});
+  return idx;
+}
+
+/* ================= tab 1: daily ================= */
+function tabDaily(p){
+  var d=(S.ui&&S.ui.dailyDate)||todayKey();
+  p.innerHTML='<div class="grp"><h3>تحديد اليوم وفلترة الحضور والغياب الموحد عبر كافة أجهزة البصمة</h3>'
+   +'<div class="row"><div class="fld"><label>📅 تاريخ التقرير:</label><input type="date" id="dDate" value="'+d+'"></div>'
+   +'<button class="b sec" id="dToday">اليوم</button><button class="b sec" id="dYest">أمس</button>'
+   +'<div class="fld"><label>🏢 نطاق الأجهزة:</label><select id="dScope"><option value="">كافة الأجهزة المفعّلة</option>'
+   +devices().map(function(x){return '<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>'}).join('')+'</select></div>'
+   +'<button class="b" id="dCalc">🔄 تحديث الحساب</button>'
+   +'<button class="b sec" id="dLive">⚡ سحب حركات اليوم الحية من الأجهزة</button>'
+   +'<button class="b sec" id="dTime">⏱️ ضبط توقيت الأجهزة</button>'
+   +'<button class="b sec" id="dReboot">🔄 إعادة تشغيل وجدولة البصمة</button></div>'
+   +'<div class="row"><div class="fld" style="flex:1"><label>🔍 بحث سريع بالاسم أو الكود:</label>'
+   +'<input id="dSearch" placeholder="اكتب اسم الموظف أو الكود للفلترة الفورية داخل الجداول..."></div>'
+   +'<button class="b sec" id="dTg">📲 إرسال التقرير الموحد للتلجرام</button>'
+   +'<button class="b sec" id="dXls">📄 تصدير التقرير الموحد إلى Excel</button></div>'
+   +'<div id="dHelper"></div></div>'
+   +'<div class="cards" id="dCards"></div>'
+   +'<div class="subtabs" id="dSub"><button data-st="p" class="on">🟢 كشف الحاضرين اليوم (المدمج عبر الأجهزة)</button>'
+   +'<button data-st="a">🔴 كشف الغائبين اليوم (عن جميع الأجهزة)</button></div>'
+   +'<div id="dTable"></div>';
+  var sub='p';
+  el('dSub').addEventListener('click',function(ev){var b=ev.target.closest('button[data-st]');if(!b)return;sub=b.getAttribute('data-st');
+    Array.prototype.forEach.call(el('dSub').children,function(x){x.classList.toggle('on',x===b)});drawDaily(sub)});
+  el('dDate').onchange=function(){S.ui=S.ui||{};S.ui.dailyDate=this.value;save();drawDaily(sub)};
+  el('dToday').onclick=function(){el('dDate').value=todayKey();S.ui.dailyDate=todayKey();save();drawDaily(sub)};
+  el('dYest').onclick=function(){var y=addDays(todayKey(),-1);el('dDate').value=y;S.ui.dailyDate=y;save();drawDaily(sub)};
+  el('dCalc').onclick=function(){drawDaily(sub);toast('تم تحديث الحساب')};
+  el('dSearch').oninput=function(){drawDaily(sub)};
+  el('dXls').onclick=function(){exportDaily()};
+  el('dTg').onclick=function(){sendDailyTelegram()};
+  el('dLive').onclick=function(){livePull(sub)};
+  el('dTime').onclick=function(){timeSyncDialog()};
+  el('dReboot').onclick=function(){rebootDialog()};
+  drawDaily(sub); helperState();
+}
+
+function dailyRows(dateKey){
+  var idx=pIndex(), scope=(el('dScope')&&el('dScope').value)||'';
+  var present=[],absent=[];
+  (S.emps||[]).forEach(function(e){
+    var list=(idx[String(e.code)]||{})[dateKey]||[];
+    if(scope)list=list.filter(function(x){return x.dev===scope});
+    if(list.length){
+      var devs={};list.forEach(function(x){if(x.dev)devs[devName(x.dev)]=1});
+      present.push({code:e.code,name:e.name,dept:e.dept||'',inM:list[0].min,outM:list[list.length-1].min,
+        devIn:list[0].dev,devOut:list[list.length-1].dev,devs:Object.keys(devs).join('، '),n:list.length});
+    } else {
+      var r=null; try{r=window.dayCalc?dayCalc(e,G,dateKey):null}catch(err){}
+      var stt=r?({off:'راحة أسبوعية',holiday:'عطلة رسمية',permDay:'إذن يوم كامل'}[r.status]||'غائب'):'غائب';
+      absent.push({code:e.code,name:e.name,dept:e.dept||'',st:stt,soft:stt!=='غائب'});
+    }
+  });
+  return {present:present,absent:absent};
+}
+
+function drawDaily(sub){
+  var d=el('dDate').value||todayKey(), q=(el('dSearch').value||'').trim().toLowerCase();
+  var r=dailyRows(d);
+  var flt=function(x){return !q||String(x.name).toLowerCase().indexOf(q)>=0||String(x.code).indexOf(q)>=0};
+  var P=r.present.filter(flt), A=r.absent.filter(flt);
+  var hard=A.filter(function(x){return !x.soft}).length;
+  var rate=(S.emps||[]).length?Math.round(P.length/(S.emps||[]).length*100):0;
+  var punches=P.reduce(function(a,x){return a+x.n},0);
+  el('dCards').innerHTML=
+    card('إجمالي موظفي المنشأة',(S.emps||[]).length+' موظف','المسجلين في النظام','')
+   +card('حاضرين اليوم (مجموع البصمات)',P.length+' موظف','سجل بصمة واحدة على الأقل','g')
+   +card('غائبين اليوم (عن كل الأجهزة)',hard+' موظف','لم يبصم على أي جهاز','r')
+   +card('نسبة الحضور اليومي',rate+'%','معدل الحضور العام','b')
+   +card('إجمالي البصمات اليوم',punches+' حركة','عبر كافة الأجهزة','a');
+  if(sub==='p'){
+    el('dTable').innerHTML='<div class="wrap"><table><thead><tr><th>م</th><th>كود الموظف</th><th>اسم الموظف</th><th>القسم</th><th>أول حضور (دخول)</th><th>جهاز الدخول</th><th>آخر انصراف (خروج)</th><th>جهاز الخروج</th><th>الأجهزة المستخدمة</th><th>إجمالي البصمات</th></tr></thead><tbody>'
+      +(P.length?P.map(function(x,i){return '<tr><td class="n">'+(i+1)+'</td><td class="n">'+esc(x.code)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.dept)+'</td><td class="n">'+hhmm(x.inM)+'</td><td>'+esc(devName(x.devIn))+'</td><td class="n">'+hhmm(x.outM)+'</td><td>'+esc(devName(x.devOut))+'</td><td>'+esc(x.devs||'—')+'</td><td class="n">'+x.n+'</td></tr>'}).join(''):'<tr><td colspan="10" class="zero">مفيش بصمات في اليوم ده</td></tr>')
+      +'</tbody></table></div>';
+  }else{
+    el('dTable').innerHTML='<div class="wrap"><table><thead><tr><th>م</th><th>كود الموظف</th><th>اسم الموظف</th><th>القسم</th><th>الحالة المعتمدة</th></tr></thead><tbody>'
+      +(A.length?A.map(function(x,i){return '<tr><td class="n">'+(i+1)+'</td><td class="n">'+esc(x.code)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.dept)+'</td><td'+(x.soft?' class="tiny"':'')+'>'+esc(x.st)+'</td></tr>'}).join(''):'<tr><td colspan="5" class="zero">مفيش غياب في اليوم ده</td></tr>')
+      +'</tbody></table></div>';
+  }
+}
+function card(t,v,s,k){return '<div class="card '+(k||'')+'"><div class="ct">'+t+'</div><div class="cv">'+v+'</div><div class="cs">'+s+'</div></div>'}
+function toast(m){var t=document.createElement('div');t.className='msg ok';t.style.cssText='position:fixed;bottom:18px;left:18px;z-index:99;margin:0';t.textContent=m;document.body.appendChild(t);setTimeout(function(){t.remove()},2200)}
+
+function exportDaily(){
+  var d=el('dDate').value||todayKey(), r=dailyRows(d);
+  var rows=[['كشف الحاضرين - '+dmy(d)],[],['م','كود الموظف','اسم الموظف','القسم','أول حضور','جهاز الدخول','آخر انصراف','جهاز الخروج','الأجهزة المستخدمة','إجمالي البصمات']];
+  r.present.forEach(function(x,i){rows.push([i+1,x.code,x.name,x.dept,hhmm(x.inM),devName(x.devIn),hhmm(x.outM),devName(x.devOut),x.devs,x.n])});
+  rows.push([],['كشف الغائبين'],[],['م','كود الموظف','اسم الموظف','القسم','الحالة المعتمدة']);
+  r.absent.forEach(function(x,i){rows.push([i+1,x.code,x.name,x.dept,x.st])});
+  csv(rows,'attendance-'+d+'.csv');
+}
+
+function sendDailyTelegram(){
+  var d=el('dDate').value||todayKey(), r=dailyRows(d), t=tg();
+  if(!t.token||!t.chat){modal('إرسال التقرير للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار» وحط التوكن ومعرف الشات.</div>');return}
+  var txt='تقرير الحضور الموحد — '+dmy(d)+'\nحاضرين: '+r.present.length+'\nغائبين: '+r.absent.filter(function(x){return !x.soft}).length;
+  fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
+    .then(function(x){return x.json()}).then(function(){toast('اتبعت للتلجرام')})
+    .catch(function(){modal('إرسال التقرير للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح لوحده مينفعش يبعت للتلجرام من غير ما التوكن يبقى مكشوف.<br><br>شغّل الأداة وجرب تاني.</div>')});
+}
+
+function helperState(){
+  fetch(api()+'/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    helperOn=true;helperInfo=j;refreshBadges();
+    if(el('dHelper'))el('dHelper').innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((j.status&&j.status.msg)||'جاهزة')+'). آخر سحب: '+esc((j.status&&j.status.last_sync)||'—')+'</div>';
+  }).catch(function(){
+    helperOn=false;refreshBadges();
+    if(el('dHelper'))el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>';
+  });
+}
+function livePull(sub){
+  if(!helperOn){helperState();modal('سحب حركات اليوم','<div class="msg warn">الأداة المحلية مش شغالة. شغّل RUN-local.bat الأول، وبعدها اضغط الزرار تاني.</div>');return}
+  fetch(api()+'/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(r){return r.json()}).then(function(){return fetch(api()+'/api/punches')})
+    .then(function(r){return r.json()}).then(function(j){
+      var added=mergePunches(j.punches||[]);
+      toast(added?('تم سحب '+added+' بصمة جديدة'):'مفيش بصمات جديدة');
+      drawDaily(sub);
+    }).catch(function(){modal('سحب حركات اليوم','<div class="msg warn">حصلت مشكلة في السحب. اتأكد إن الأداة شغالة والجهاز على الشبكة.</div>')});
+}
+function mergePunches(rows){
+  var have={};S.punches.forEach(function(p){have[p.c+'|'+p.t+'|'+(p.dev||'')]=1});
+  var added=0;
+  rows.forEach(function(r){var k=String(r.c)+'|'+r.t+'|'+(r.dev||'');if(have[k])return;have[k]=1;
+    S.punches.push({c:String(r.c),t:r.t,dev:r.dev||''});added++});
+  if(added){save();try{MCACHE={};refresh()}catch(e){}}
+  return added;
+}
+
+/* ================= tab 2: devices ================= */
+function tabDevices(p){
+  p.innerHTML='<div class="grp"><h3>🖥️ إدارة وتكوين أجهزة البصمة المتعددة (Multi-Device Management)</h3>'
+   +'<div class="row"><div class="fld" style="flex:1"><label>قائمة أجهزة البصمة المربوطة حالياً:</label></div>'
+   +'<button class="b sec" id="dvAll">🔄 فحص اتصال كافة الأجهزة الآن</button>'
+   +'<button class="b sec" id="dvTime">⏰ مزامنة التوقيت</button></div>'
+   +'<div class="wrap" style="max-height:260px"><table><thead><tr><th>معرف الجهاز</th><th>اسم الجهاز</th><th>عنوان IP</th><th>اسم المستخدم</th><th>الموقع / الوصف</th><th>الحالة</th><th>التفعيل</th></tr></thead><tbody id="dvRows"></tbody></table></div></div>'
+   +'<div class="grp"><h3>إضافة / تعديل بيانات جهاز البصمة</h3>'
+   +'<div class="row"><div class="fld"><label>اسم الجهاز:</label><input id="dfName" placeholder="مثال: جهاز 1 (الرئيسي)" style="width:200px"></div>'
+   +'<div class="fld"><label>عنوان IP الجهاز:</label><input id="dfIp" placeholder="مثال: 192.168.1.100" style="width:160px;direction:ltr;text-align:center"></div>'
+   +'<div class="fld"><label>البورت:</label><input id="dfPort" value="4370" style="width:90px;direction:ltr;text-align:center"></div>'
+   +'<div class="fld"><label>اسم المستخدم:</label><input id="dfUser" placeholder="1" style="width:110px;direction:ltr;text-align:center"></div>'
+   +'<div class="fld"><label>كلمة المرور / Comm Key:</label><input id="dfKey" placeholder="0" style="width:130px;direction:ltr;text-align:center"></div></div>'
+   +'<div class="row"><div class="fld" style="flex:1"><label>الموقع / ملاحظات:</label><input id="dfLoc" placeholder="مثال: بوابة الدخول / الطابق الأرضي"></div></div>'
+   +'<label class="chk"><input type="checkbox" id="dfOn" checked> تفعيل الجهاز في السحب والتقارير والمراقبة الحية</label>'
+   +'<div class="row" style="margin-top:10px"><button class="b" id="dfSave">💾 حفظ / تحديث الجهاز</button>'
+   +'<button class="b sec" id="dfNew">➕ إضافة كجهاز جديد</button>'
+   +'<button class="b sec" id="dfTest">⚡ فحص اتصال هذا الجهاز</button>'
+   +'<button class="b sec" id="dfDel">🗑️ حذف الجهاز المحدد</button></div></div>'
+   +'<div class="grp"><h3>⏰ ضبط ومزامنة توقيت أجهزة البصمة</h3>'
+   +'<div class="tiny">مزامنة وقت الأجهزة مع التوقيت الفعلي للكمبيوتر أو كتابة وتحديد الوقت يدوياً:</div>'
+   +'<div class="row" style="margin-top:8px"><button class="b sec" id="dvAuto">🔄 مزامنة تلقائية لوقت الأجهزة</button>'
+   +'<button class="b sec" id="dvManual">⏱️ ضبط الوقت يدوياً...</button></div></div>'
+   +'<div class="grp"><h3>🔄 إعادة تشغيل وجدولة أجهزة البصمة (Device Reboot &amp; Scheduling)</h3>'
+   +'<div class="tiny">إعادة تشغيل أجهزة البصمة فورياً أو جدولة موعد يومي ثابت لإعادة تشغيلها آلياً:</div>'
+   +'<div class="row" style="margin-top:8px"><button class="b sec" id="dvSched">🔄 إعادة تشغيل وجدولة الأجهزة...</button>'
+   +'<button class="b sec" id="dvNow">⚡ إعادة تشغيل فوري للكل</button></div></div>';
+  drawDevices();
+  el('dvRows').addEventListener('click',function(ev){
+    var tr=ev.target.closest('tr[data-id]'); if(!tr)return;
+    S.ui=S.ui||{}; S.ui.devSel=tr.getAttribute('data-id'); save(); fillDevForm(); drawDevices();
+  });
+  el('dfSave').onclick=function(){
+    var d=devices().filter(function(x){return x.id===(S.ui&&S.ui.devSel)})[0];
+    if(!d){d={id:'d'+(Date.now()%100000)};devices().push(d)}
+    d.name=el('dfName').value||'جهاز'; d.ip=el('dfIp').value; d.port=+el('dfPort').value||4370;
+    d.user=el('dfUser').value; d.key=el('dfKey').value; d.location=el('dfLoc').value; d.enabled=el('dfOn').checked;
+    S.ui=S.ui||{}; S.ui.devSel=d.id; save(); refreshBadges(); drawDevices(); toast('تم حفظ الجهاز');
+  };
+  el('dfNew').onclick=function(){
+    S.ui=S.ui||{}; S.ui.devSel=''; el('dfName').value=''; el('dfIp').value='192.168.1.100';
+    el('dfPort').value='4370'; el('dfUser').value='1'; el('dfKey').value=''; el('dfLoc').value=''; el('dfOn').checked=true;
+    drawDevices();
+  };
+  el('dfDel').onclick=function(){
+    var id=(S.ui&&S.ui.devSel); if(!id){toast('اختار جهاز من الجدول الأول');return}
+    if(devices().length<=1){toast('لازم جهاز واحد على الأقل');return}
+    if(!confirm('حذف الجهاز المحدد؟'))return;
+    S.devices=devices().filter(function(x){return x.id!==id}); S.ui.devSel=''; save(); refreshBadges(); drawDevices(); fillDevForm();
+  };
+  el('dfTest').onclick=function(){testDevice(S.ui&&S.ui.devSel)};
+  el('dvAll').onclick=function(){testAll()};
+  el('dvAuto').onclick=function(){syncTime('auto')};
+  el('dvManual').onclick=function(){manualTimeDialog()};
+  el('dvTime').onclick=function(){syncTime('auto')};
+  el('dvSched').onclick=function(){rebootDialog()};
+  el('dvNow').onclick=function(){rebootNow()};
+  fillDevForm();
+}
+function drawDevices(){
+  var sel=(S.ui&&S.ui.devSel)||'';
+  el('dvRows').innerHTML=devices().map(function(d){
+    var st=S._devState&&S._devState[d.id];
+    return '<tr data-id="'+esc(d.id)+'" style="cursor:pointer'+(sel===d.id?';outline:1px solid #38BDF8':'')+'">'
+      +'<td class="n">'+esc(d.id)+'</td><td>'+esc(d.name)+'</td><td class="n">'+esc(d.ip)+'</td>'
+      +'<td class="n">'+esc(d.user||'1')+'</td><td>'+esc(d.location||'—')+'</td>'
+      +'<td>'+(st?(st.ok?'<span style="color:#34D399">متصل</span>':'<span style="color:#F87171">'+esc(st.msg||'مش متصل')+'</span>'):'<span class="tiny">لسه متفحصش</span>')+'</td>'
+      +'<td>'+(d.enabled!==false?'<span style="color:#34D399">مفعّل</span>':'<span class="tiny">موقوف</span>')+'</td></tr>';
+  }).join('');
+}
+function fillDevForm(){
+  var d=devices().filter(function(x){return x.id===(S.ui&&S.ui.devSel)})[0]||devices()[0];
+  if(!d||!el('dfName'))return;
+  el('dfName').value=d.name||''; el('dfIp').value=d.ip||''; el('dfPort').value=d.port||4370;
+  el('dfUser').value=d.user||'1'; el('dfKey').value=d.key||''; el('dfLoc').value=d.location||'';
+  el('dfOn').checked=d.enabled!==false;
+}
+function testDevice(id){
+  var d=devices().filter(function(x){return x.id===id})[0];
+  if(!d){toast('اختار جهاز');return}
+  if(!helperOn){modal('فحص اتصال الجهاز','<div class="msg warn">فحص الاتصال محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح مش بيفتح اتصال مباشر بجهاز البصمة.</div>');return}
+  fetch(api()+'/api/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:d.ip,port:d.port,key:d.key||''})})
+    .then(function(r){return r.json()}).then(function(j){
+      S._devState=S._devState||{}; S._devState[d.id]={ok:!!j.ok,msg:j.msg||''}; drawDevices();
+    }).catch(function(){S._devState=S._devState||{};S._devState[d.id]={ok:false,msg:'الأداة مش شغالة'};drawDevices()});
+}
+function testAll(){
+  devices().forEach(function(d){testDevice(d.id)});
+  setTimeout(function(){toast('تم فحص الأجهزة')},1200);
+}
+function syncTime(mode){deviceAction('time',mode==='auto'?{}:{when:mode},'مزامنة التوقيت')}
+function rebootNow(){deviceAction('reboot',{},'إعادة تشغيل فوري')}
+function deviceAction(kind,payload,label){
+  if(!helperOn){modal(label,'<div class="msg warn">العمليات دي محتاجة الأداة المحلية شغالة (RUN-local.bat) على كمبيوتر في نفس شبكة الأجهزة.</div>');return}
+  fetch(api()+'/api/device/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})})
+    .then(function(r){return r.json()}).then(function(j){modal(label,'<div class="msg ok">'+esc(j.msg||'تم التنفيذ')+'</div>')})
+    .catch(function(){modal(label,'<div class="msg warn">الأداة مش شغالة أو الجهاز مش متاح.</div>')});
+}
+function timeSyncDialog(){
+  var m=modal('ضبط توقيت الأجهزة','<div class="msg">وقت الكمبيوتر: <b>'+new Date().toLocaleString('ar-EG')+'</b></div>'
+   +'<div class="row"><div class="fld"><label>وقت يدوي:</label><input type="datetime-local" id="tsWhen"></div></div>','تنفيذ');
+  m.querySelector('#mOk').onclick=function(){
+    var v=m.querySelector('#tsWhen').value;
+    if(v){deviceAction('time',{when:v.replace('T',' ')+':00'},'ضبط الوقت يدوياً')}
+    else{deviceAction('time',{},'ضبط توقيت الأجهزة')}
+    m.remove();
+  };
+}
+function manualTimeDialog(){timeSyncDialog()}
+function rebootDialog(){
+  var cfg=(S.rebootCfg=S.rebootCfg||{on:false,time:'03:00'});
+  var m=modal('إعادة تشغيل وجدولة الأجهزة',
+    '<div class="msg">جدولة موعد يومي ثابت لإعادة تشغيل الأجهزة تلقائياً. الجدولة بتتنفذ من الأداة المحلية.</div>'
+   +'<label class="chk"><input type="checkbox" id="rbOn" '+(cfg.on?'checked':'')+'> تفعيل إعادة التشغيل اليومية</label>'
+   +'<div class="row" style="margin-top:8px"><div class="fld"><label>الموعد اليومي:</label><input type="time" id="rbTime" value="'+esc(cfg.time)+'"></div></div>','حفظ الجدولة');
+  m.querySelector('#mOk').onclick=function(){
+    S.rebootCfg={on:m.querySelector('#rbOn').checked,time:m.querySelector('#rbTime').value||'03:00'};
+    save();
+    if(helperOn)fetch(api()+'/api/reboot-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.rebootCfg)}).catch(function(){});
+    toast('تم حفظ الجدولة');
+    m.remove();
+  };
+}
+
+/* ================= tab 3: extract ================= */
+function tabExtract(p){
+  p.innerHTML='<div class="grp"><h3>نطاق الأجهزة لعملية السحب والدمج</h3>'
+   +'<div class="tiny">حدد الأجهزة المطلوب سحب الحركات منها:</div><div class="list" id="exDevs" style="margin:8px 0"></div>'
+   +'<div class="tiny">سيتم الاتصال بكافة الأجهزة المفعّلة وسحب السجلات وتوحيد قائمة الموظفين وإزالة التكرارات.</div></div>'
+   +'<div class="grp"><h3>خيارات النطاق الزمني والتصدير</h3>'
+   +'<label class="chk"><input type="checkbox" id="exAll" checked> سحب كافة السجلات والحركات منذ البداية (مستحسن لتحديث التاريخ بالكامل)</label>'
+   +'<div class="row" style="margin-top:8px"><div class="fld"><label>من:</label><input type="date" id="exFrom" value="'+addDays(todayKey(),-30)+'"></div>'
+   +'<div class="fld"><label>إلى:</label><input type="date" id="exTo" value="'+todayKey()+'"></div>'
+   +'<div class="fld" style="flex:1"><label>مسار حفظ ملف الإكسيل المدمج:</label><input id="exPath" value="attendance-merged.csv" readonly></div></div>'
+   +'<label class="chk"><input type="checkbox" id="exOpen" checked> فتح ملف الإكسيل تلقائياً بعد اكتمال السحب والدمج</label>'
+   +'<div class="row" style="margin-top:10px"><button class="b" id="exStart">🚀 بدء السحب والدمج المتزامن من كافة أجهزة البصمة المفعّلة</button></div></div>'
+   +'<div class="grp"><h3>سجل العمليات المباشر والسحب:</h3><div class="log" id="exLog"></div>'
+   +'<div class="row" style="margin-top:8px"><button class="b sec" id="exFolder">📁 فتح مجلد الملف</button>'
+   +'<button class="b sec" id="exClear">مسح السجل</button></div></div>'
+   +'<div class="grp"><h3>📥 استيراد ملف بصمات يدوي (يشتغل من غير الأداة المحلية)</h3>'
+   +'<div class="tiny">اختار ملف سجلات جهاز البصمة (attlog.txt أو CSV). الصيغة المقبولة: كود الموظف ثم التاريخ والوقت، أو صيغة الجهاز الأصلية (كود، تاريخ، وقت، حالة، تحقق، كود عمل).</div>'
+   +'<div class="row" style="margin-top:8px"><button class="b sec" id="exImport">📥 اختيار ملف البصمات واستيراده</button>'
+   +'<span class="tiny" id="exImpInfo"></span></div></div>';
+  var picked={};
+  devices().forEach(function(d){picked[d.id]=d.enabled!==false});
+  el('exDevs').innerHTML=devices().map(function(d){
+    return '<label class="pill"><input type="checkbox" data-ex="'+esc(d.id)+'" '+(d.enabled!==false?'checked':'')+'> '+esc(d.name)+' <span class="tiny">'+esc(d.ip)+'</span></label>';
+  }).join('');
+  el('exDevs').addEventListener('change',function(ev){if(ev.target.getAttribute('data-ex'))picked[ev.target.getAttribute('data-ex')]=ev.target.checked});
+  el('exClear').onclick=function(){el('exLog').textContent=''};
+  el('exImport').onclick=function(){importPunches()};
+  el('exFolder').onclick=function(){modal('مجلد الملف','<div class="msg">الملف بيتنزل في مجلد التنزيلات على الجهاز ده. تقدر تفتحه من هناك.</div>')};
+  el('exStart').onclick=function(){
+    var log=el('exLog'), sel=Object.keys(picked).filter(function(k){return picked[k]});
+    log.textContent='';
+    if(!sel.length){log.textContent='!! مفيش أجهزة مختارة';return}
+    if(!helperOn){log.textContent='!! الأداة المحلية مش شغالة. السحب من الأجهزة محتاج RUN-local.bat.\n\nتقدر بدل كده تستورد ملف بصمات يدوي من صفحة «استيراد البصمات».';return}
+    log.textContent='بدأ السحب من '+sel.length+' جهاز...\n';
+    fetch(api()+'/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(function(r){return r.json()}).then(function(){return fetch(api()+'/api/punches')})
+      .then(function(r){return r.json()}).then(function(j){
+        var added=mergePunches(j.punches||[]);
+        log.textContent+='تم السحب: '+added+' حركة جديدة\nإجمالي الحركات: '+(S.punches||[]).length+'\n';
+        var rows=[['كود الموظف','اسم الموظف','التاريخ','الوقت','الجهاز']];
+        (S.punches||[]).slice().sort(function(a,b){return a.t<b.t?-1:1}).forEach(function(x){
+          var e=(S.emps||[]).filter(function(y){return String(y.code)===String(x.c)})[0]||{name:''};
+          rows.push([x.c,e.name,x.t.slice(0,10),x.t.slice(11,16),devName(x.dev)]);
+        });
+        csv(rows,'merged-'+todayKey()+'.csv');
+        log.textContent+='تم تجهيز ملف الدمج: merged-'+todayKey()+'.csv\n';
+      }).catch(function(){log.textContent+='!! حصلت مشكلة في السحب. اتأكد إن الأداة والجهاز شغالين.\n'});
+  };
+}
+
+function parsePunchText(txt){
+  var bad=0, rows=[];
+  String(txt).split(/\r?\n/).forEach(function(line){
+    line=line.replace(/\uFEFF/g,'').trim(); if(!line)return;
+    var p=line.split(/[\t,;]+/).map(function(x){return x.trim()});
+    var code=p[0], dt='';
+    if(p.length>=2&&/^\d{4}-\d{2}-\d{2}/.test(p[1]))dt=p[1]+(p[2]?' '+p[2]:'');
+    else if(p.length>=2&&/^\d{1,2}\/\d{1,2}\/\d{4}/.test(p[1]))dt=p[1]+(p[2]?' '+p[2]:'');
+    if(!code||!/^\d+$/.test(code)||!dt){bad++;return}
+    var m=dt.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if(!m)m=dt.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if(!m){bad++;return}
+    var iso, mo=+m[1].length===4?+m[2]:+m[1], dd=+m[1].length===4?+m[3]:+m[2], hh=+m[4];
+    if(mo<1||mo>12||dd<1||dd>31||hh>23){bad++;return}
+    if(m[1].length===4)iso=m[1]+'-'+m[2]+'-'+m[3]+' '+pad(hh)+':'+m[5]+':00';
+    else iso=m[3]+'-'+pad(mo)+'-'+pad(dd)+' '+pad(hh)+':'+m[5]+':00';
+    rows.push({c:String(code),t:iso,dev:''});
+  });
+  return {rows:rows,bad:bad};
+}
+function importPunches(){
+  pickFile('.txt,.csv,.log',function(txt){
+    var r=parsePunchText(txt);
+    if(!r.rows.length){modal('استيراد البصمات','<div class="msg warn">مفيش سطور صالحة في الملف. اتأكد إن كل سطر فيه كود الموظف والتاريخ والوقت.</div>');return}
+    var added=mergePunches(r.rows);
+    if(el('exImpInfo'))el('exImpInfo').textContent='اتقرأ '+r.rows.length+' سطر، اتضاف '+added+' بصمة جديدة، واتجاهل '+r.bad+' سطر.';
+    modal('استيراد البصمات','<div class="msg ok">تم الاستيراد: '+added+' بصمة جديدة من '+r.rows.length+' سطر (اتجاهل '+r.bad+' سطر).<br><br>الحركات بقت جوه البرنامج، وتقدر تشوفها في تاب الحضور والغياب اليومي وتاب الحركات.</div>');
+  });
+}
+
+/* ================= tab 4: search ================= */
+function tabSearch(p){
+  p.innerHTML='<div class="grp"><h3>أدوات البحث والفلترة السريعة عبر كافة الحركات</h3>'
+   +'<div class="row"><div class="fld" style="flex:1"><label>🔍 فلتر بالاسم أو الكود:</label><input id="sQ" placeholder="اكتب اسم الموظف أو الكود..."></div>'
+   +'<div class="fld"><label>نوع الحركة:</label><select id="sKind"><option value="">جميع الحركات</option><option value="in">دخول فقط (Check-In)</option><option value="out">خروج فقط (Check-Out)</option></select></div>'
+   +'<div class="fld"><label>جهاز البصمة:</label><select id="sDev"><option value="">كافة الأجهزة</option>'
+   +devices().map(function(d){return '<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>'}).join('')+'</select></div>'
+   +'<button class="b sec" id="sXls">📥 تصدير نتائج البحث إلى Excel</button></div>'
+   +'<div class="tiny" id="sCount">عدد الحركات المعروضة: 0</div></div>'
+   +'<div id="sTable"></div>';
+  ['sQ','sKind','sDev'].forEach(function(id){el(id).addEventListener('input',drawSearch);el(id).addEventListener('change',drawSearch)});
+  el('sXls').onclick=function(){exportSearch()};
+  drawSearch();
+}
+function searchRows(){
+  var q=(el('sQ').value||'').trim().toLowerCase(), kind=el('sKind').value, dev=el('sDev').value;
+  var idx=pIndex(), out=[];
+  (S.emps||[]).forEach(function(e){
+    if(q&&String(e.name).toLowerCase().indexOf(q)<0&&String(e.code).indexOf(q)<0)return;
+    var days=idx[String(e.code)]||{};
+    Object.keys(days).sort().reverse().forEach(function(d){
+      var list=days[d];
+      list.forEach(function(x,i){
+        if(dev&&x.dev!==dev)return;
+        var k=i===0?'دخول':(i===list.length-1?'خروج':'بصمة');
+        if(kind==='in'&&k!=='دخول')return;
+        if(kind==='out'&&k!=='خروج')return;
+        out.push({code:e.code,name:e.name,date:d,hm:x.hm,kind:k,dev:x.dev});
+      });
+    });
+  });
+  out.sort(function(a,b){return (b.date+b.hm).localeCompare(a.date+a.hm)});
+  return out.slice(0,2000);
+}
+function drawSearch(){
+  var rows=searchRows();
+  el('sCount').textContent='عدد الحركات المعروضة: '+rows.length;
+  el('sTable').innerHTML='<div class="wrap"><table><thead><tr><th>م</th><th>كود الموظف</th><th>اسم الموظف</th><th>التاريخ</th><th>الوقت</th><th>نوع الحركة</th><th>طريقة البصمة</th><th>جهاز البصمة (المصدر)</th></tr></thead><tbody>'
+   +(rows.length?rows.map(function(x,i){return '<tr><td class="n">'+(i+1)+'</td><td class="n">'+esc(x.code)+'</td><td>'+esc(x.name)+'</td><td class="n">'+dmy(x.date)+'</td><td class="n">'+x.hm+'</td><td>'+esc(x.kind)+'</td><td>بصمة</td><td>'+esc(devName(x.dev))+'</td></tr>'}).join(''):'<tr><td colspan="8" class="zero">مفيش حركات مطابقة</td></tr>')
+   +'</tbody></table></div>';
+}
+function exportSearch(){
+  var rows=[['م','كود الموظف','اسم الموظف','التاريخ','الوقت','نوع الحركة','طريقة البصمة','جهاز البصمة']];
+  searchRows().forEach(function(x,i){rows.push([i+1,x.code,x.name,dmy(x.date),x.hm,x.kind,'بصمة',devName(x.dev)])});
+  csv(rows,'records-'+todayKey()+'.csv');
+}
+
+/* ================= tab 5: employee report ================= */
+function tabEmp(p){
+  var emps=(S.emps||[]).slice().sort(function(a,b){return String(a.name).localeCompare(String(b.name),'ar')});
+  var selCode=(S.ui&&S.ui.empCode)||(emps[0]?emps[0].code:'');
+  p.innerHTML='<div class="grp"><h3>👤 تقرير حضور وغياب موظف محدد (Employee Detailed Report)</h3>'
+   +'<div class="row"><div class="fld"><label>الموظف:</label><select id="eWho">'
+   +(emps.length?emps.map(function(e){return '<option value="'+esc(e.code)+'" '+(String(e.code)===String(selCode)?'selected':'')+'>'+esc(e.name)+' ('+esc(e.code)+')</option>'}).join(''):'<option value="">مفيش موظفين مسجلين</option>')
+   +'</select></div>'
+   +'<div class="fld"><label>من:</label><input type="date" id="eFrom" value="'+addDays(todayKey(),-30)+'"></div>'
+   +'<div class="fld"><label>إلى:</label><input type="date" id="eTo" value="'+todayKey()+'"></div>'
+   +'<button class="b" id="eRun">🔍 تحليل وعرض التقرير</button>'
+   +'<button class="b sec" id="eXls">📄 تصدير التقرير إلى Excel</button>'
+   +'<button class="b sec" id="eTg">📲 إرسال للتلجرام</button></div>'
+   +'<div class="row" style="margin-top:8px"><span class="tiny">أيام الراحة الأسبوعية:</span>'
+   +'<label class="chk"><input type="checkbox" id="eF" '+(sched(selCode).fri!==false?'checked':'')+'> الجمعة</label>'
+   +'<label class="chk"><input type="checkbox" id="eS" '+(sched(selCode).sat!==false?'checked':'')+'> السبت</label>'
+   +'<label class="chk"><input type="checkbox" id="eSun" '+(sched(selCode).sun?'checked':'')+'> الأحد</label></div>'
+   +'<div class="cards" id="eCards"></div></div>'
+   +'<div id="eTable"></div>';
+  el('eRun').onclick=function(){drawEmp()};
+  el('eXls').onclick=function(){exportEmp()};
+  el('eTg').onclick=function(){sendEmpTelegram()};
+  el('eWho').onchange=function(){S.ui=S.ui||{};S.ui.empCode=this.value;save();drawEmp()};
+  drawEmp();
+}
+function empRows(){
+  var code=el('eWho').value, from=el('eFrom').value, to=el('eTo').value;
+  var e=(S.emps||[]).filter(function(x){return String(x.code)===String(code)})[0];
+  if(!e||!from||!to)return {e:null,rows:[]};
+  var idx=pIndex()[String(code)]||{}, sc=sched(code), rows=[];
+  var offDays={};
+  if(sc.fri!==false)offDays[5]=1;
+  if(sc.sat!==false)offDays[6]=1;
+  if(sc.sun)offDays[0]=1;
+  for(var k=from;k<=to;k=addDays(k,1)){
+    var list=idx[k]||[];
+    var d=new Date(k.split('-')[0],k.split('-')[1]-1,k.split('-')[2]);
+    var off=!!offDays[d.getDay()];
+    var st,first='—',last='—';
+    if(list.length){
+      first=hhmm(list[0].min)+' ('+devName(list[0].dev)+')';
+      last=hhmm(list[list.length-1].min)+' ('+devName(list[list.length-1].dev)+')';
+      if(list.length===1)st='بصمة واحدة (ناقصة)';
+      else{
+        var late=list[0].min-(tmin(sc.in)+ (sc.grace||0));
+        st=late>0?('تأخير '+late+' دقيقة'):'حاضر';
+        if(off)st='شغل في يوم راحة';
+      }
+    }else st=off?'راحة أسبوعية':'غائب';
+    rows.push({date:k,day:wdName(k),st:st,first:first,last:last,n:list.length});
+  }
+  return {e:e,rows:rows};
+}
+function tmin(hhmmS){if(!hhmmS)return 0;var p=String(hhmmS).split(':');return (+p[0])*60+(+p[1]||0)}
+function drawEmp(){
+  var r=empRows(), rows=r.rows;
+  var present=rows.filter(function(x){return x.n>0}).length;
+  var absent=rows.filter(function(x){return x.st==='غائب'}).length;
+  var late=rows.filter(function(x){return String(x.st).indexOf('تأخير')===0}).length;
+  if(el('eCards'))el('eCards').innerHTML=
+     card('الموظف',r.e?r.e.name:'—',r.e?('كود '+r.e.code+' • '+esc(r.e.dept||'بدون قسم')):'اختار موظف','')
+    +card('أيام الحضور',present+' يوم','من إجمالي '+rows.length+' يوم','g')
+    +card('أيام الغياب',absent+' يوم','من غير إذن','r')
+    +card('مرات التأخير',late+' مرة','حسب موعد الحضور والسماح','a');
+  el('eTable').innerHTML='<div class="wrap"><table><thead><tr><th>التاريخ</th><th>اليوم</th><th>الحالة</th><th>أول بصمة (دخول ومصدرها)</th><th>آخر بصمة (انصراف ومصدرها)</th><th>إجمالي البصمات</th></tr></thead><tbody>'
+   +(rows.length?rows.map(function(x){return '<tr><td class="n">'+dmy(x.date)+'</td><td>'+esc(x.day)+'</td><td'+(x.st==='غائب'?' style="color:#F87171"':(x.st==='راحة أسبوعية'?' class="tiny"':''))+'>'+esc(x.st)+'</td><td class="n">'+esc(x.first)+'</td><td class="n">'+esc(x.last)+'</td><td class="n">'+x.n+'</td></tr>'}).join(''):'<tr><td colspan="6" class="zero">مفيش بيانات للفترة دي</td></tr>')
+   +'</tbody></table></div>';
+}
+function exportEmp(){
+  var r=empRows();
+  var out=[[ 'تقرير الموظف: '+(r.e?r.e.name:''),'من '+dmy(el('eFrom').value)+' إلى '+dmy(el('eTo').value)],[],['التاريخ','اليوم','الحالة','أول بصمة','آخر بصمة','إجمالي البصمات']];
+  r.rows.forEach(function(x){out.push([dmy(x.date),x.day,x.st,x.first,x.last,x.n])});
+  csv(out,'employee-'+(r.e?r.e.code:'report')+'-'+todayKey()+'.csv');
+}
+function sendEmpTelegram(){
+  var r=empRows(), t=tg();
+  if(!r.e){toast('اختار موظف');return}
+  if(!t.token||!t.chat){modal('إرسال للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار».</div>');return}
+  var present=r.rows.filter(function(x){return x.n>0}).length, absent=r.rows.filter(function(x){return x.st==='غائب'}).length;
+  var txt='تقرير الموظف: '+r.e.name+' ('+r.e.code+')\nمن '+dmy(el('eFrom').value)+' إلى '+dmy(el('eTo').value)+'\nأيام حضور: '+present+'\nأيام غياب: '+absent;
+  fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
+    .then(function(x){return x.json()}).then(function(){toast('اتبعت للتلجرام')})
+    .catch(function(){modal('إرسال للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+}
+
+/* ================= tab 6: schedules + telegram links ================= */
+function tabSched(p){
+  p.innerHTML='<div class="grp"><h3>👥 مواعيد العمل الافتراضية وربط التلجرام للموظفين</h3>'
+   +'<div class="row"><div class="fld"><label>موعد الحضور الافتراضي:</label><input type="time" id="scIn" value="08:30"></div>'
+   +'<div class="fld"><label>موعد الانصراف الافتراضي:</label><input type="time" id="scOut" value="16:30"></div>'
+   +'<div class="fld"><label>دقائق السماح:</label><input id="scGrace" value="15" style="width:80px;text-align:center"></div>'
+   +'<button class="b sec" id="scApply">تطبيق الافتراضي على الموظفين المعروضين</button></div></div>'
+   +'<div class="grp"><h3>الموظفين</h3>'
+   +'<div class="row"><div class="fld" style="flex:1"><label>🔍 بحث بالكود أو الاسم:</label><input id="scQ" placeholder="اكتب كود أو اسم الموظف..."></div>'
+   +'<div class="fld"><label>القسم:</label><select id="scDept"><option value="">كافة الأقسام</option></select></div></div>'
+   +'<div class="tiny" id="scCount">عدد الموظفين: 0</div>'
+   +'<div id="scTable"></div>'
+   +'<div class="row" style="margin-top:10px"><button class="b" id="scSaveAll">💾 حفظ جميع المواعيد والأرقام</button>'
+   +'<button class="b sec" id="scXls">📄 تصدير القائمة إلى Excel</button>'
+   +'<button class="b sec" id="scImport">📥 استيراد أرقام الموبايل من ملف CSV</button>'
+   +'<button class="b sec" id="scReload">🔄 إعادة تحميل</button>'
+   +'<button class="b sec" id="scPhotos" disabled title="صور الوجه بتتخزن على جهازك بس، مفيش رفع لأي سيرفر">📷 مجلد صور الوجه (محلي فقط)</button></div></div>'
+   +'<div class="grp"><h3>إدارة الموظفين (إضافة / تعديل / حذف)</h3>'
+   +'<div class="row"><div class="fld"><label>كود الموظف:</label><input id="emCode" style="width:110px;text-align:center"></div>'
+   +'<div class="fld"><label>اسم الموظف:</label><input id="emName" style="width:220px"></div>'
+   +'<div class="fld"><label>القسم:</label><input id="emDept" style="width:150px"></div>'
+   +'<button class="b" id="emAdd">➕ إضافة / تحديث موظف</button>'
+   +'<button class="b sec" id="emCsv">📥 استيراد موظفين من CSV</button>'
+   +'<button class="b sec" id="emDemo">🧪 تحميل بيانات تجريبية</button>'
+   +'<button class="b sec" id="emWipe">🗑️ مسح كل البيانات</button></div>'
+   +'<div class="tiny" style="margin-top:8px">صيغة ملف الموظفين: كود,اسم,قسم — في كل سطر. صيغة أرقام الموبايل: كود,موبايل,معرف تلجرام.</div></div>';
+  fillDeptSelect();
+  el('scQ').oninput=function(){drawSched()};
+  el('scDept').onchange=function(){drawSched()};
+  el('scSaveAll').onclick=function(){saveSchedEdits();toast('تم حفظ المواعيد')};
+  el('scXls').onclick=function(){exportSched()};
+  el('scImport').onclick=function(){importPhones()};
+  el('scReload').onclick=function(){drawSched();toast('تم إعادة التحميل')};
+  el('scApply').onclick=function(){
+    var vin=el('scIn').value, vout=el('scOut').value, g=+el('scGrace').value||0;
+    (S.emps||[]).forEach(function(e){var s=sched(e.code);s.in=vin;s.out=vout;s.grace=g});
+    save();drawSched();toast('تم تطبيق المواعيد الافتراضية');
+  };
+  el('emAdd').onclick=function(){
+    var c=(el('emCode').value||'').trim(), n=(el('emName').value||'').trim(), d=(el('emDept').value||'').trim();
+    if(!c||!n){toast('اكتب الكود والاسم');return}
+    S.emps=S.emps||[];
+    var ex=S.emps.filter(function(x){return String(x.code)===c})[0];
+    if(ex){ex.name=n;ex.dept=d||ex.dept}else S.emps.push({code:c,name:n,dept:d});
+    save();refreshBadges();fillDeptSelect();drawSched();toast('تم الحفظ');
+  };
+  el('emCsv').onclick=function(){importEmps()};
+  el('emDemo').onclick=function(){loadDemo()};
+  el('emWipe').onclick=function(){
+    if(!confirm('مسح كل البيانات (موظفين وحركات ومواعيد)؟'))return;
+    S.emps=[];S.punches=[];S.sched={};save();drawSched();refreshBadges();toast('تم المسح');
+  };
+  drawSched();
+}
+function fillDeptSelect(){
+  var sel=el('scDept'); if(!sel)return;
+  var set={};(S.emps||[]).forEach(function(e){if(e.dept)set[e.dept]=1});
+  sel.innerHTML='<option value="">كافة الأقسام</option>'+Object.keys(set).sort().map(function(d){return '<option value="'+esc(d)+'">'+esc(d)+'</option>'}).join('');
+}
+function schedList(){
+  var q=(el('scQ')&&el('scQ').value||'').trim().toLowerCase(), d=(el('scDept')&&el('scDept').value)||'';
+  return (S.emps||[]).filter(function(e){
+    if(d&&(e.dept||'')!==d)return false;
+    if(q&&String(e.name).toLowerCase().indexOf(q)<0&&String(e.code).indexOf(q)<0)return false;
+    return true;
+  }).sort(function(a,b){return String(a.name).localeCompare(String(b.name),'ar')});
+}
+function drawSched(){
+  var list=schedList();
+  if(el('scCount'))el('scCount').textContent='عدد الموظفين: '+list.length;
+  if(!el('scTable'))return;
+  el('scTable').innerHTML='<div class="wrap" style="max-height:420px"><table><thead><tr><th>كود الموظف</th><th>اسم الموظف</th><th>القسم</th><th>موعد الحضور</th><th>موعد الانصراف</th><th>السماح (د)</th><th>رقم الموبايل</th><th>معرف التلجرام (Chat ID)</th><th>إجراء</th></tr></thead><tbody>'
+   +(list.length?list.map(function(e){
+     var s=sched(e.code);
+     return '<tr data-code="'+esc(e.code)+'"><td class="n">'+esc(e.code)+'</td><td>'+esc(e.name)+'</td><td>'+esc(e.dept||'—')+'</td>'
+      +'<td><input type="time" data-sf="in" value="'+esc(s.in||'08:30')+'" style="width:110px"></td>'
+      +'<td><input type="time" data-sf="out" value="'+esc(s.out||'16:30')+'" style="width:110px"></td>'
+      +'<td><input data-sf="grace" value="'+esc(s.grace==null?15:s.grace)+'" style="width:60px;text-align:center"></td>'
+      +'<td><input data-sf="phone" value="'+esc(s.phone||'')+'" placeholder="01xxxxxxxxx" style="width:130px;direction:ltr;text-align:center"></td>'
+      +'<td><input data-sf="chat" value="'+esc(s.chat||'')+'" placeholder="Chat ID" style="width:130px;direction:ltr;text-align:center"></td>'
+      +'<td><button class="b sec" data-act="link" style="font-size:11px">نسخ لينك التفعيل</button> '
+      +'<button class="b sec" data-act="test" style="font-size:11px">إرسال تجربة</button> '
+      +'<button class="b sec" data-act="del" style="font-size:11px">حذف</button></td></tr>';
+   }).join(''):'<tr><td colspan="9" class="zero">مفيش موظفين. ضيف موظف من الصندوق اللي تحت أو استورد ملف CSV.</td></tr>')
+   +'</tbody></table></div>';
+  el('scTable').addEventListener('change',function(ev){
+    var f=ev.target.getAttribute('data-sf'); if(!f)return;
+    var tr=ev.target.closest('tr[data-code]'); if(!tr)return;
+    var s=sched(tr.getAttribute('data-code')); s[f]=ev.target.value; save();
+  });
+  el('scTable').addEventListener('click',function(ev){
+    var act=ev.target.getAttribute('data-act'); if(!act)return;
+    var tr=ev.target.closest('tr[data-code]'); if(!tr)return;
+    var code=tr.getAttribute('data-code');
+    if(act==='del'){
+      if(!confirm('حذف الموظف من القائمة؟'))return;
+      S.emps=(S.emps||[]).filter(function(x){return String(x.code)!==String(code)});
+      delete (S.sched||{})[code]; save(); fillDeptSelect(); drawSched(); refreshBadges(); return;
+    }
+    if(act==='link'){
+      var bot=((tg().token||'').split(':')[0])||'BOT';
+      var lk='https://t.me/'+(S.tg&&S.tg.botName?S.tg.botName:('bot'+bot))+'?start='+code;
+      modal('لينك تفعيل التلجرام','<div class="msg">لينك التفعيل للموظف <b>'+esc(code)+'</b>:<br><br><span style="direction:ltr;display:inline-block">'+esc(lk)+'</span><br><br class="tiny">اللينك بيشتغل بعد ما تحط توكن البوت واسم البوت في تاب التلجرام.</div>');
+      return;
+    }
+    if(act==='test'){
+      var s=sched(code), t=tg();
+      if(!t.token||!s.chat){modal('إرسال تجربة','<div class="msg warn">محتاج توكن البوت ومعرف التلجرام للموظف.</div>');return}
+      fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:s.chat,text:'رسالة تجربة من نظام البصمة ✅'})})
+        .then(function(r){return r.json()}).then(function(){toast('اتبعت')})
+        .catch(function(){modal('إرسال تجربة','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+    }
+  });
+}
+function saveSchedEdits(){save();toast('تم الحفظ')}
+function exportSched(){
+  var rows=[['كود الموظف','اسم الموظف','القسم','موعد الحضور','موعد الانصراف','السماح (د)','رقم الموبايل','معرف التلجرام']];
+  schedList().forEach(function(e){var s=sched(e.code);rows.push([e.code,e.name,e.dept||'',s.in,s.out,s.grace,s.phone||'',s.chat||''])});
+  csv(rows,'employees-'+todayKey()+'.csv');
+}
+function pickFile(accept,cb){
+  var inp=document.createElement('input');inp.type='file';inp.accept=accept||'.csv,.txt';
+  inp.onchange=function(){var f=inp.files[0];if(!f)return;var rd=new FileReader();
+    rd.onload=function(){cb(String(rd.result))};rd.readAsText(f,'utf-8')};
+  inp.click();
+}
+function importEmps(){
+  pickFile('.csv,.txt',function(txt){
+    var added=0,upd=0;
+    S.emps=S.emps||[];
+    txt.split(/\r?\n/).forEach(function(line){
+      line=line.trim(); if(!line)return;
+      var p=line.split(/[,;\t]/);
+      if(p.length<2)return;
+      var c=String(p[0]).trim(), n=String(p[1]).trim(), d=String(p[2]||'').trim();
+      if(!c||!n||/كود|code/i.test(c))return;
+      var ex=S.emps.filter(function(x){return String(x.code)===c})[0];
+      if(ex){ex.name=n;ex.dept=d||ex.dept;upd++}else{S.emps.push({code:c,name:n,dept:d});added++}
+    });
+    save();refreshBadges();fillDeptSelect();drawSched();
+    modal('استيراد الموظفين','<div class="msg ok">تم الاستيراد: '+added+' موظف جديد، '+upd+' موظف محدّث.</div>');
+  });
+}
+function importPhones(){
+  pickFile('.csv,.txt',function(txt){
+    var n=0;
+    txt.split(/\r?\n/).forEach(function(line){
+      line=line.trim(); if(!line)return;
+      var p=line.split(/[,;\t]/);
+      if(p.length<2)return;
+      var c=String(p[0]).trim(); if(!c||/كود|code/i.test(c))return;
+      var s=sched(c); s.phone=String(p[1]||'').trim(); s.chat=String(p[2]||'').trim(); n++;
+    });
+    save();drawSched();modal('استيراد أرقام الموبايل','<div class="msg ok">تم تحديث '+n+' سطر.</div>');
+  });
+}
+function loadDemo(){
+  if((S.emps||[]).length&&!confirm('عندك موظفين مسجلين بالفعل. تحميل بيانات تجريبية معاهم؟'))return;
+  S.emps=S.emps||[]; S.punches=S.punches||[];
+  var names=[['1001','أحمد محمد علي','المبيعات'],['1002','محمود عبد الرحمن','المخازن'],['1003','سارة إبراهيم','الحسابات'],['1004','كريم فتحي','المشتريات'],['1005','هدى سامي','الدعم']];
+  names.forEach(function(n){if(!S.emps.filter(function(x){return x.code===n[0]}).length)S.emps.push({code:n[0],name:n[1],dept:n[2]})});
+  var devs=devices().map(function(d){return d.id});
+  for(var i=0;i<6;i++){
+    var day=addDays(todayKey(),-i);
+    names.forEach(function(n,k){
+      if((k+i)%7===5)return;
+      var inM=510+((k*7+i*3)%25), outM=990+((k*5+i*11)%40);
+      S.punches.push({c:n[0],t:day+' '+pad(Math.floor(inM/60))+':'+pad(inM%60)+':00',dev:devs[k%devs.length]});
+      if((k+i)%9!==0)S.punches.push({c:n[0],t:day+' '+pad(Math.floor(outM/60))+':'+pad(outM%60)+':00',dev:devs[(k+1)%devs.length]});
+    });
+  }
+  save();refreshBadges();fillDeptSelect();drawSched();
+  modal('بيانات تجريبية','<div class="msg ok">تم تحميل 5 موظفين وحركات بصمات لآخر 6 أيام على الأجهزة. جرّب تاب الحضور والغياب اليومي.</div>');
+}
+
+/* ================= tab 7: telegram ================= */
+function tabTg(p){
+  var t=tg();
+  p.innerHTML='<div class="grp"><h3>📱 ربط بوت التلجرام (Telegram Bot Integration)</h3>'
+   +'<div class="tiny">البوت بيبعت التقارير اليومية وكيبورد الأزرار للموظفين والإدارة. الإرسال الفعلي بيتنفذ من الأداة المحلية عشان التوكن ميبقاش مكشوف في المتصفح.</div>'
+   +'<div class="row" style="margin-top:10px"><div class="fld" style="flex:1"><label>توكن البوت (Bot Token):</label>'
+   +'<input id="tgToken" value="'+esc(t.token||'')+'" placeholder="123456:ABC-DEF..." style="direction:ltr"></div></div>'
+   +'<div class="row"><div class="fld"><label>معرف الشات / الجروب (Chat ID):</label><input id="tgChat" value="'+esc(t.chat||'')+'" placeholder="-1001234567890" style="width:220px;direction:ltr"></div>'
+   +'<div class="fld"><label>اسم البوت (بدون @):</label><input id="tgName" value="'+esc(t.botName||'')+'" placeholder="my_attendance_bot" style="width:200px;direction:ltr"></div></div>'
+   +'<label class="chk"><input type="checkbox" id="tgLive" '+(t.live?'checked':'')+'> المراقبة الحية للحركات (بعت تنبيه مع كل بصمة جديدة)</label>'
+   +'<label class="chk"><input type="checkbox" id="tgBot" '+(t.bot?'checked':'')+'> تشغيل استقبال أوامر البوت وكيبورد الأزرار</label>'
+   +'<div class="row"><div class="fld"><label>مدة التحديث (ثواني):</label><input id="tgPoll" value="'+esc(t.poll||3)+'" style="width:80px;text-align:center"></div></div>'
+   +'<div class="row" style="margin-top:10px"><button class="b" id="tgSave">💾 حفظ الإعدادات</button>'
+   +'<button class="b sec" id="tgKb">⌨️ إرسال كيبورد الأزرار للتأكد</button>'
+   +'<button class="b sec" id="tgReport">📤 إرسال التقرير الموحد لليوم الآن</button></div>'
+   +'<div id="tgState"></div></div>'
+   +'<div class="grp"><h3>الأوامر المتاحة في البوت</h3><div class="tiny" style="line-height:1.9">'
+   +'/today — تقرير الحضور والغياب لليوم<br>/employee كود — تقرير موظف<br>/absent — قائمة الغائبين<br>/devices — حالة الأجهزة<br>/help — المساعدة</div></div>';
+  el('tgSave').onclick=function(){
+    S.tg={token:el('tgToken').value.trim(),chat:el('tgChat').value.trim(),botName:el('tgName').value.trim(),
+      live:el('tgLive').checked,bot:el('tgBot').checked,poll:+el('tgPoll').value||3};
+    save();refreshBadges();toast('تم حفظ إعدادات التلجرام');
+  };
+  el('tgKb').onclick=function(){
+    var tk=(el('tgToken').value||'').trim(), ch=(el('tgChat').value||'').trim();
+    if(!tk||!ch){modal('كيبورد الأزرار','<div class="msg warn">حط التوكن ومعرف الشات الأول.</div>');return}
+    fetch(api()+'/api/telegram/keyboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tk,chat:ch})})
+      .then(function(r){return r.json()}).then(function(){toast('اتبعت الكيبورد')})
+      .catch(function(){modal('كيبورد الأزرار','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+  };
+  el('tgReport').onclick=function(){go('daily');setTimeout(function(){if(el('dTg'))el('dTg').click()},300)};
+  fetch(api()+'/api/status').then(function(r){return r.json()}).then(function(j){
+    if(el('tgState'))el('tgState').innerHTML='<div class="msg ok">الأداة المحلية متصلة. الإرسال جاهز.</div>';
+  }).catch(function(){
+    if(el('tgState'))el('tgState').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة، فالإرسال للتلجرام متوقف دلوقتي. الإعدادات بتتحفظ عادي، ولما تشغّل RUN-local.bat الإرسال بيشتغل.</div>';
+  });
+}
+
+/* ================= boot ================= */
+function boot(){
+  if(typeof S==='undefined'||!S)S={};
+  S.emps=S.emps||[]; S.punches=S.punches||[]; S.sched=S.sched||{}; S.devices=S.devices||[];
+  if(!S.devices.length)S.devices.push({id:'d1',name:'جهاز البصمة الرئيسي',ip:'192.168.1.100',port:4370,key:'',location:'',enabled:true});
+  st(); shell();
+  var h=(location.hash||'').replace('#','');
+  var ok=TABS.filter(function(t){return t.id===h}).length>0;
+  go(ok?h:'daily');
+  helperState();
+  setInterval(function(){if(cur==='daily'||cur==='tg')helperState()},30000);
+}
+window.V5={parsePunchText:parsePunchText,boot:boot,go:go,shell:shell,devices:devices,tabDaily:tabDaily,tabDevices:tabDevices,tabExtract:tabExtract,tabSearch:tabSearch,tabEmp:tabEmp,tabSched:tabSched,tabTg:tabTg,mergePunches:mergePunches};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+
+</script>
+</body>
+</html>
