@@ -120,6 +120,36 @@ function sched(code){S.sched=S.sched||{};if(!S.sched[code])S.sched[code]={in:'08
 function tg(){S.tg=S.tg||{token:'',chat:'',poll:3,live:false,bot:false};return S.tg}
 function local(){return location.hostname==='127.0.0.1'||location.hostname==='localhost'}
 function api(){return local()?'':'http://127.0.0.1:8765'}
+function zkKey(){return String(window.ZK_KEY||(S&&S.zkKey)||'').trim()}
+function zfetch(path,opts){
+  opts=opts||{};
+  var h={};
+  var src=opts.headers||{};
+  Object.keys(src).forEach(function(k){h[k]=src[k]});
+  var k=zkKey(); if(k)h['X-ZK-Key']=k;
+  opts.headers=h;
+  return fetch(api()+path,opts).then(function(r){
+    if(r.status===401){var e=new Error('key');e.code=401;throw e}
+    if(r.status===403){var e3=new Error('origin');e3.code=403;throw e3}
+    if(r.status===429){var e2=new Error('rate');e2.code=429;throw e2}
+    return r;
+  });
+}
+function keyProblem(err,label){
+  if(err&&err.code===401){
+    modal(label||'مفتاح الأداة المحلية','<div class="msg warn">الأداة المحلية شغالة، بس محتاجة المفتاح.<br><br>هات المفتاح من شباك الأداة (أو من ملف local_key.txt جنبها) وحطه في تاب «📱 ربط التلجرام وكيبورد الأزرار» → «مفتاح الأداة المحلية».</div>');
+    return true;
+  }
+  if(err&&err.code===429){
+    modal(label||'الأداة المحلية','<div class="msg warn">عدد المحاولات كبير في وقت قصير. استنى دقيقة وجرب تاني.</div>');
+    return true;
+  }
+  if(err&&err.code===403){
+    modal(label||'الأداة المحلية','<div class="msg warn">الأداة رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي، وبعدها جرب تاني.</div>');
+    return true;
+  }
+  return false;
+}
 window.V5={};
 
 /* ================= shell ================= */
@@ -281,29 +311,38 @@ function sendDailyTelegram(){
   var d=el('dDate').value||todayKey(), r=dailyRows(d), t=tg();
   if(!t.token||!t.chat){modal('إرسال التقرير للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار» وحط التوكن ومعرف الشات.</div>');return}
   var txt='تقرير الحضور الموحد — '+dmy(d)+'\nحاضرين: '+r.present.length+'\nغائبين: '+r.absent.filter(function(x){return !x.soft}).length;
-  fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
-    .then(function(x){return x.json()}).then(function(){toast('اتبعت للتلجرام')})
-    .catch(function(){modal('إرسال التقرير للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح لوحده مينفعش يبعت للتلجرام من غير ما التوكن يبقى مكشوف.<br><br>شغّل الأداة وجرب تاني.</div>')});
+  zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
+    .then(function(x){return x.json()}).then(function(j){
+      if(j&&j.ok===false){modal('إرسال التقرير للتلجرام','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}
+      toast('اتبعت للتلجرام');
+    })
+    .catch(function(err){if(!keyProblem(err,'إرسال التقرير للتلجرام'))modal('إرسال التقرير للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح لوحده مينفعش يبعت للتلجرام من غير ما التوكن يبقى مكشوف.<br><br>شغّل الأداة وجرب تاني.</div>')});
 }
 
 function helperState(){
-  fetch(api()+'/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  zfetch('/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
     helperOn=true;helperInfo=j;refreshBadges();
     if(el('dHelper'))el('dHelper').innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((j.status&&j.status.msg)||'جاهزة')+'). آخر سحب: '+esc((j.status&&j.status.last_sync)||'—')+'</div>';
-  }).catch(function(){
+  }).catch(function(err){
     helperOn=false;refreshBadges();
-    if(el('dHelper'))el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>';
+    if(el('dHelper')){
+      if(err&&err.code===401)el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس محتاجة مفتاح الأداة. هاته من شباك الأداة أو من ملف local_key.txt وحطه في تاب «📱 ربط التلجرام وكيبورد الأزرار» → «مفتاح الأداة المحلية».</div>';
+      else if(err&&err.code===403)el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي.</div>';
+      else if(err&&err.code===429)el('dHelper').innerHTML='<div class="msg warn">محاولات كتير في وقت قصير. استنى دقيقة والأداة هتشتغل تاني.</div>';
+      else if(location.protocol==='file:')el('dHelper').innerHTML='<div class="msg warn">انت فاتح الملف من الفولدر مباشرة. شغّل RUN-local.bat وافتح الصفحة من 127.0.0.1:8765 عشان تقدر تكلم الأجهزة. البرنامج شغال عادي كده بالاستيراد اليدوي والتقارير.</div>';
+      else el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>';
+    }
   });
 }
 function livePull(sub){
   if(!helperOn){helperState();modal('سحب حركات اليوم','<div class="msg warn">الأداة المحلية مش شغالة. شغّل RUN-local.bat الأول، وبعدها اضغط الزرار تاني.</div>');return}
-  fetch(api()+'/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
-    .then(function(r){return r.json()}).then(function(){return fetch(api()+'/api/punches')})
+  zfetch('/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(r){return r.json()}).then(function(){return zfetch('/api/punches')})
     .then(function(r){return r.json()}).then(function(j){
       var added=mergePunches(j.punches||[]);
       toast(added?('تم سحب '+added+' بصمة جديدة'):'مفيش بصمات جديدة');
       drawDaily(sub);
-    }).catch(function(){modal('سحب حركات اليوم','<div class="msg warn">حصلت مشكلة في السحب. اتأكد إن الأداة شغالة والجهاز على الشبكة.</div>')});
+    }).catch(function(err){if(!keyProblem(err,'سحب حركات اليوم'))modal('سحب حركات اليوم','<div class="msg warn">حصلت مشكلة في السحب. اتأكد إن الأداة شغالة والجهاز على الشبكة.</div>')});
 }
 function mergePunches(rows){
   var have={};S.punches.forEach(function(p){have[p.c+'|'+p.t+'|'+(p.dev||'')]=1});
@@ -395,10 +434,10 @@ function testDevice(id){
   var d=devices().filter(function(x){return x.id===id})[0];
   if(!d){toast('اختار جهاز');return}
   if(!helperOn){modal('فحص اتصال الجهاز','<div class="msg warn">فحص الاتصال محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح مش بيفتح اتصال مباشر بجهاز البصمة.</div>');return}
-  fetch(api()+'/api/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:d.ip,port:d.port,key:d.key||''})})
+  zfetch('/api/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:d.ip,port:d.port,key:d.key||''})})
     .then(function(r){return r.json()}).then(function(j){
       S._devState=S._devState||{}; S._devState[d.id]={ok:!!j.ok,msg:j.msg||''}; drawDevices();
-    }).catch(function(){S._devState=S._devState||{};S._devState[d.id]={ok:false,msg:'الأداة مش شغالة'};drawDevices()});
+    }).catch(function(err){S._devState=S._devState||{};S._devState[d.id]={ok:false,msg:(err&&err.code===401?'محتاج مفتاح الأداة':'الأداة مش شغالة')};drawDevices();keyProblem(err,'فحص اتصال الجهاز')});
 }
 function testAll(){
   devices().forEach(function(d){testDevice(d.id)});
@@ -408,9 +447,9 @@ function syncTime(mode){deviceAction('time',mode==='auto'?{}:{when:mode},'مزا
 function rebootNow(){deviceAction('reboot',{},'إعادة تشغيل فوري')}
 function deviceAction(kind,payload,label){
   if(!helperOn){modal(label,'<div class="msg warn">العمليات دي محتاجة الأداة المحلية شغالة (RUN-local.bat) على كمبيوتر في نفس شبكة الأجهزة.</div>');return}
-  fetch(api()+'/api/device/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})})
-    .then(function(r){return r.json()}).then(function(j){modal(label,'<div class="msg ok">'+esc(j.msg||'تم التنفيذ')+'</div>')})
-    .catch(function(){modal(label,'<div class="msg warn">الأداة مش شغالة أو الجهاز مش متاح.</div>')});
+  zfetch('/api/device/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})})
+    .then(function(r){return r.json()}).then(function(j){modal(label,'<div class="msg '+(j.ok===false?'warn':'ok')+'">'+esc(j.msg||'تم التنفيذ')+'</div>')})
+    .catch(function(err){if(!keyProblem(err,label))modal(label,'<div class="msg warn">الأداة مش شغالة أو الجهاز مش متاح.</div>')});
 }
 function timeSyncDialog(){
   var m=modal('ضبط توقيت الأجهزة','<div class="msg">وقت الكمبيوتر: <b>'+new Date().toLocaleString('ar-EG')+'</b></div>'
@@ -432,7 +471,7 @@ function rebootDialog(){
   m.querySelector('#mOk').onclick=function(){
     S.rebootCfg={on:m.querySelector('#rbOn').checked,time:m.querySelector('#rbTime').value||'03:00'};
     save();
-    if(helperOn)fetch(api()+'/api/reboot-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.rebootCfg)}).catch(function(){});
+    if(helperOn)zfetch('/api/reboot-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.rebootCfg)}).catch(function(){});
     toast('تم حفظ الجدولة');
     m.remove();
   };
@@ -472,8 +511,8 @@ function tabExtract(p){
     if(!sel.length){log.textContent='!! مفيش أجهزة مختارة';return}
     if(!helperOn){log.textContent='!! الأداة المحلية مش شغالة. السحب من الأجهزة محتاج RUN-local.bat.\n\nتقدر بدل كده تستورد ملف بصمات يدوي من صفحة «استيراد البصمات».';return}
     log.textContent='بدأ السحب من '+sel.length+' جهاز...\n';
-    fetch(api()+'/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
-      .then(function(r){return r.json()}).then(function(){return fetch(api()+'/api/punches')})
+    zfetch('/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(function(r){return r.json()}).then(function(){return zfetch('/api/punches')})
       .then(function(r){return r.json()}).then(function(j){
         var added=mergePunches(j.punches||[]);
         log.textContent+='تم السحب: '+added+' حركة جديدة\nإجمالي الحركات: '+(S.punches||[]).length+'\n';
@@ -645,9 +684,12 @@ function sendEmpTelegram(){
   if(!t.token||!t.chat){modal('إرسال للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار».</div>');return}
   var present=r.rows.filter(function(x){return x.n>0}).length, absent=r.rows.filter(function(x){return x.st==='غائب'}).length;
   var txt='تقرير الموظف: '+r.e.name+' ('+r.e.code+')\nمن '+dmy(el('eFrom').value)+' إلى '+dmy(el('eTo').value)+'\nأيام حضور: '+present+'\nأيام غياب: '+absent;
-  fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
-    .then(function(x){return x.json()}).then(function(){toast('اتبعت للتلجرام')})
-    .catch(function(){modal('إرسال للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+  zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
+    .then(function(x){return x.json()}).then(function(j){
+      if(j&&j.ok===false){modal('إرسال للتلجرام','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}
+      toast('اتبعت للتلجرام');
+    })
+    .catch(function(err){if(!keyProblem(err,'إرسال للتلجرام'))modal('إرسال للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
 }
 
 /* ================= tab 6: schedules + telegram links ================= */
@@ -758,9 +800,9 @@ function drawSched(){
     if(act==='test'){
       var s=sched(code), t=tg();
       if(!t.token||!s.chat){modal('إرسال تجربة','<div class="msg warn">محتاج توكن البوت ومعرف التلجرام للموظف.</div>');return}
-      fetch(api()+'/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:s.chat,text:'رسالة تجربة من نظام البصمة ✅'})})
-        .then(function(r){return r.json()}).then(function(){toast('اتبعت')})
-        .catch(function(){modal('إرسال تجربة','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+      zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:s.chat,text:'رسالة تجربة من نظام البصمة ✅'})})
+        .then(function(r){return r.json()}).then(function(j){if(j&&j.ok===false){modal('إرسال تجربة','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}toast('اتبعت')})
+        .catch(function(err){if(!keyProblem(err,'إرسال تجربة'))modal('إرسال تجربة','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
     }
   });
 }
@@ -825,6 +867,20 @@ function loadDemo(){
   modal('بيانات تجريبية','<div class="msg ok">تم تحميل 5 موظفين وحركات بصمات لآخر 6 أيام على الأجهزة. جرّب تاب الحضور والغياب اليومي.</div>');
 }
 
+function zkTest(){
+  var box=el('zkState');
+  if(box)box.textContent='بيجرب...';
+  zfetch('/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    if(box)box.innerHTML='<span style="color:#34D399">المفتاح صح والأداة متصلة.</span>';
+    helperOn=true;refreshBadges();
+  }).catch(function(err){
+    if(err&&err.code===401){if(box)box.innerHTML='<span style="color:#F87171">المفتاح غلط أو ناقص. هاته من شباك الأداة أو من ملف local_key.txt.</span>'}
+    else if(err&&err.code===429){if(box)box.innerHTML='<span style="color:#F59E0B">محاولات كتير. استنى دقيقة.</span>'}
+    else if(err&&err.code===403){if(box)box.innerHTML='<span style="color:#F87171">الأداة رافضة الصفحة دي. افتح البرنامج من الأداة نفسها أو من الرابط الرسمي.</span>'}
+    else{if(box)box.innerHTML='<span style="color:#F59E0B">الأداة مش شغالة. شغّل RUN-local.bat الأول.</span>'}
+  });
+}
+
 /* ================= tab 7: telegram ================= */
 function tabTg(p){
   var t=tg();
@@ -841,6 +897,12 @@ function tabTg(p){
    +'<button class="b sec" id="tgKb">⌨️ إرسال كيبورد الأزرار للتأكد</button>'
    +'<button class="b sec" id="tgReport">📤 إرسال التقرير الموحد لليوم الآن</button></div>'
    +'<div id="tgState"></div></div>'
+   +'<div class="grp"><h3>🔑 مفتاح الأداة المحلية (Local helper key)</h3>'
+   +'<div class="tiny">الأداة المحلية بتولّد مفتاح عشوائي أول مرة تشتغل، وبيظهر في شباك الأداة وفي ملف local_key.txt جنبها. المفتاح بيحمي أوامر الأجهزة والتلجرام، ومفيش نسخة منه على الموقع. لو الصفحة مفتوحة من الأداة نفسها (127.0.0.1) مش محتاج تكتبه.</div>'
+   +'<div class="row" style="margin-top:8px"><div class="fld" style="flex:1"><label>المفتاح:</label><input id="zkKey" value="'+esc((S.zkKey||''))+'" placeholder="الصق المفتاح هنا..." style="direction:ltr"></div>'
+   +'<button class="b" id="zkSave">💾 حفظ المفتاح</button>'
+   +'<button class="b sec" id="zkTest">⚡ اختبار الاتصال بالأداة</button></div>'
+   +'<div class="tiny" id="zkState"></div></div>'
    +'<div class="grp"><h3>الأوامر المتاحة في البوت</h3><div class="tiny" style="line-height:1.9">'
    +'/today — تقرير الحضور والغياب لليوم<br>/employee كود — تقرير موظف<br>/absent — قائمة الغائبين<br>/devices — حالة الأجهزة<br>/help — المساعدة</div></div>';
   el('tgSave').onclick=function(){
@@ -851,16 +913,21 @@ function tabTg(p){
   el('tgKb').onclick=function(){
     var tk=(el('tgToken').value||'').trim(), ch=(el('tgChat').value||'').trim();
     if(!tk||!ch){modal('كيبورد الأزرار','<div class="msg warn">حط التوكن ومعرف الشات الأول.</div>');return}
-    fetch(api()+'/api/telegram/keyboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tk,chat:ch})})
-      .then(function(r){return r.json()}).then(function(){toast('اتبعت الكيبورد')})
-      .catch(function(){modal('كيبورد الأزرار','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+    zfetch('/api/telegram/keyboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tk,chat:ch})})
+      .then(function(r){return r.json()}).then(function(j){
+        if(j&&j.ok===false){modal('كيبورد الأزرار','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الطلب.')+'</div>');return}
+        toast('اتبعت الكيبورد');
+      })
+      .catch(function(err){if(!keyProblem(err,'كيبورد الأزرار'))modal('كيبورد الأزرار','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
   };
   el('tgReport').onclick=function(){go('daily');setTimeout(function(){if(el('dTg'))el('dTg').click()},300)};
-  fetch(api()+'/api/status').then(function(r){return r.json()}).then(function(j){
+  zfetch('/api/status').then(function(r){return r.json()}).then(function(j){
     if(el('tgState'))el('tgState').innerHTML='<div class="msg ok">الأداة المحلية متصلة. الإرسال جاهز.</div>';
-  }).catch(function(){
-    if(el('tgState'))el('tgState').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة، فالإرسال للتلجرام متوقف دلوقتي. الإعدادات بتتحفظ عادي، ولما تشغّل RUN-local.bat الإرسال بيشتغل.</div>';
+  }).catch(function(err){
+    if(el('tgState'))el('tgState').innerHTML='<div class="msg warn">'+(err&&err.code===401?'الأداة المحلية شغالة بس محتاجة مفتاح الأداة (تحت).':'الأداة المحلية مش شغالة، فالإرسال للتلجرام متوقف دلوقتي. الإعدادات بتتحفظ عادي، ولما تشغّل RUN-local.bat الإرسال بيشتغل.')+'</div>';
   });
+  if(el('zkSave'))el('zkSave').onclick=function(){S.zkKey=el('zkKey').value.trim();save();toast('تم حفظ مفتاح الأداة');zkTest()};
+  if(el('zkTest'))el('zkTest').onclick=function(){zkTest()};
 }
 
 /* ================= boot ================= */
