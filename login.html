@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://gapxwmsmsusyvctwicdn.supabase.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>تسجيل الدخول — نظام إدارة أجهزة البصمة</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#1E3A8A 0%,#0F172A 55%,#0B1220 100%);
+  color:#F8FAFC;font-family:"Segoe UI",Tahoma,Arial,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:400px;background:#1E293B;border:1px solid #334155;border-radius:14px;padding:26px 24px;
+  box-shadow:0 24px 60px rgba(2,6,23,.55)}
+.logo{width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#2563EB,#38BDF8);display:flex;align-items:center;justify-content:center;font-size:22px;margin-bottom:14px}
+h1{font-size:18px;margin:0 0 4px}
+p.sub{margin:0 0 18px;color:#94A3B8;font-size:12px;line-height:1.7}
+label{display:block;font-size:12px;color:#94A3B8;margin:12px 0 6px}
+input{width:100%;background:#0F172A;border:1px solid #475569;border-radius:8px;color:#F8FAFC;padding:11px 12px;font:inherit;font-size:14px}
+input:focus{outline:none;border-color:#38BDF8;box-shadow:0 0 0 3px rgba(56,189,248,.15)}
+button{width:100%;margin-top:18px;background:#2563EB;border:none;border-radius:8px;color:#fff;padding:12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+button:hover{background:#3B82F6}
+button:disabled{background:#475569;cursor:default;color:#94A3B8}
+#msg{margin-top:14px;font-size:12.5px;line-height:1.7;min-height:18px}
+.err{color:#FCA5A5;background:#450a0a;border:1px solid #7F1D1D;border-radius:8px;padding:9px 11px}
+.ok{color:#6EE7B7;background:#052e2b;border:1px solid #065F46;border-radius:8px;padding:9px 11px}
+.foot{margin-top:18px;padding-top:14px;border-top:1px solid #334155;color:#64748B;font-size:11px;line-height:1.8}
+.foot b{color:#94A3B8}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">🔐</div>
+  <h1>نظام إدارة أجهزة البصمة</h1>
+  <p class="sub">الدخول متاح للحسابات التي أنشأها مدير النظام فقط.</p>
+
+  <form id="f" autocomplete="on" novalidate>
+    <label for="id">اسم المستخدم أو رقم الموبايل</label>
+    <input id="id" name="identifier" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="pw">كلمة المرور</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required>
+    <button id="go" type="submit">دخول</button>
+  </form>
+
+  <div id="msg"></div>
+
+  <div class="foot">
+    <b>ملاحظات:</b><br>
+    كلمة المرور مشفّرة في قاعدة البيانات ومش بتظهر لأي حد.<br>
+    لو نسيت كلمة المرور، كلّم مدير النظام علشان يصفّرها لك.<br>
+    بعد 8 محاولات خاطئة بيتوقف الدخول ربع ساعة.
+  </div>
+</div>
+
+<script>
+var SB_URL='https://gapxwmsmsusyvctwicdn.supabase.co';
+var SB_KEY='sb_publishable_fy-K4QP5ctDnXwO7FFUJ5w_u5CQKHTR';
+var AKEY='att-auth-v1';
+var f=document.getElementById('f'),goBtn=document.getElementById('go'),msgEl=document.getElementById('msg');
+function say(t,cls){msgEl.className=cls||'err';msgEl.textContent=t}
+function token(){try{return (JSON.parse(localStorage.getItem(AKEY)||'{}').token)||''}catch(e){return ''}}
+function rpc(n,p){return fetch(SB_URL+'/rest/v1/rpc/'+n,{method:'POST',headers:{'Content-Type':'application/json','apikey':SB_KEY},body:JSON.stringify(p||{})}).then(function(r){return r.json()})}
+
+/* لو فيه جلسة سارية، يروح على البرنامج على طول */
+(function(){
+  var t=token(); if(!t)return;
+  rpc('app_me',{p_token:t}).then(function(j){
+    if(j&&j.ok)location.replace('index.html'); else localStorage.removeItem(AKEY);
+  }).catch(function(){});
+})();
+
+var tries=0;
+f.addEventListener('submit',function(ev){
+  ev.preventDefault();
+  var id=document.getElementById('id').value.trim();
+  var pw=document.getElementById('pw').value;
+  if(!id||!pw){say('اكتب اسم المستخدم وكلمة المرور.');return}
+  goBtn.disabled=true;goBtn.textContent='جاري الدخول...';msgEl.textContent='';
+  rpc('app_login',{p_identifier:id,p_password:pw}).then(function(j){
+    if(j&&j.ok){
+      localStorage.setItem(AKEY,JSON.stringify({token:j.token}));
+      say('تم الدخول... جاري التحويل','ok');
+      location.replace('index.html');
+      return;
+    }
+    goBtn.disabled=false;goBtn.textContent='دخول';
+    document.getElementById('pw').value='';
+    var e=j&&j.error;
+    if(e==='throttled')say('محاولات كثيرة. الدخول متوقف مؤقتاً — جرّب بعد ربع ساعة.');
+    else if(e==='locked')say('الحساب مقفول مؤقتاً بعد محاولات خاطئة. جرّب بعد شوية.');
+    else say('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    tries++;
+  }).catch(function(){
+    goBtn.disabled=false;goBtn.textContent='دخول';
+    say('تعذّر الاتصال بالسيرفر. راجع الإنترنت وجرّب تاني.');
+  });
+});
+</script>
+</body>
+</html>
