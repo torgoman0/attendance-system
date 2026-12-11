@@ -1045,13 +1045,21 @@ document.addEventListener('click',function(ev){
  if(b){var k=PERM_BTN[b.id];if(k&&!can(k)){ev.stopPropagation();ev.preventDefault();toast('مش عندك صلاحية لاستخدام الزر ده.')}}
 },true);
 
+function addAdminTab(){
+ var tabs=document.getElementById('v5tabs'); if(!tabs)return;
+ if(!A.member.is_admin)return;
+ if(tabs.querySelector('button[data-tab=admin]'))return;
+ var b=document.createElement('button'); b.setAttribute('data-tab','admin');
+ b.textContent='🔐 الإدارة والصلاحيات'; tabs.appendChild(b);
+}
+
 /* ---------- الهيدر ---------- */
 function injectHeader(){
  var hdr=document.querySelector('#v5 .hdr'); if(!hdr||elx('uChip'))return;
  var d=document.createElement('div'); d.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
  d.innerHTML='<span class="badge" id="uChip"></span><button class="b sec sm" id="btnAccount">حسابي</button><button class="b sec sm" id="btnLogout">خروج</button>';
  hdr.appendChild(d);
- elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' · مدير النظام':'');
+ elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' 👑':'');
  elx('btnAccount').onclick=accountModal;
  elx('btnLogout').onclick=doLogout;
 }
@@ -1086,7 +1094,7 @@ function accountModal(force){
    var v=elx('acName').value.trim(); if(v.length<3){elx('acMsg').textContent='الاسم قصير جداً.';return}
    rpc('me_change_name',{p_token:window.APP.authToken(),p_name:v}).then(function(j){
     if(!j||!j.ok){elx('acMsg').textContent=msg(j&&j.error);return}
-    A.member=j.member; elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' · مدير النظام':'');
+    A.member=j.member; elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' 👑':'');
     toast('تم تغيير الاسم');
    }).catch(function(){elx('acMsg').textContent='تعذّر الاتصال بالسيرفر.'});
   };
@@ -1303,6 +1311,7 @@ function refreshAdmin(){
 function start(){
  A=window.__AUTH;
  if(!A)return;
+ addAdminTab();
  injectHeader();
  hideDisallowed();
  var mo=new MutationObserver(function(){hideDisallowed()});
