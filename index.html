@@ -73,6 +73,7 @@ window.__authReady=(function(){
   });
 })();
 </script>
+<script>
 /* ===== v5: واجهة مطابقة لبرنامج أحمد (7 تابات) ===== */
 (function(){
 var CSS=`
@@ -977,6 +978,7 @@ function boot(){
 window.V5={parsePunchText:parsePunchText,boot:boot,go:go,shell:shell,devices:devices,tabDaily:tabDaily,tabDevices:tabDevices,tabExtract:tabExtract,tabSearch:tabSearch,tabEmp:tabEmp,tabSched:tabSched,tabTg:tabTg,mergePunches:mergePunches};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();
+
 /* ===== طبقة الصلاحيات ولوحة الإدارة والحساب ===== */
 (function(){
 var A=null, ADMIN=null, EDIT_ID=null;
@@ -1313,5 +1315,7 @@ window.__authReady.then(function(a){
  else setTimeout(start,0);
 });
 })();
+
+</script>
 </body>
-   </html>
+</html>
