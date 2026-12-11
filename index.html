@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://gapxwmsmsusyvctwicdn.supabase.co http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <title>نظام إدارة أجهزة البصمة المتعددة ZKTeco المدمج مع التلجرام</title>
 <style>
 html,body{margin:0;padding:0;background:#0F172A;color:#F8FAFC;font-family:"Segoe UI","Tahoma",Arial,sans-serif}
@@ -39,6 +41,37 @@ function save(){Store.write(S)}
 window.save=save; window.load=load;
 if(!load())S=blank();
 S.emps=S.emps||[];S.punches=S.punches||[];S.devices=S.devices||[];S.sched=S.sched||{};S.ui=S.ui||{};
+</script>
+<script>
+/* ===== auth layer: session gate + RPC client (anon key only, no secrets here) ===== */
+var APP=(function(){
+  var SB_URL='https://gapxwmsmsusyvctwicdn.supabase.co';
+  var SB_KEY='sb_publishable_fy-K4QP5ctDnXwO7FFUJ5w_u5CQKHTR';
+  var AKEY='att-auth-v1';
+  function token(){try{return (JSON.parse(localStorage.getItem(AKEY)||'{}').token)||''}catch(e){return ''}}
+  function setToken(t){try{localStorage.setItem(AKEY,JSON.stringify({token:t}))}catch(e){}}
+  function clearToken(){try{localStorage.removeItem(AKEY)}catch(e){}}
+  function rpc(name,params){
+    return fetch(SB_URL+'/rest/v1/rpc/'+name,{
+      method:'POST',
+      headers:{'Content-Type':'application/json','apikey':SB_KEY},
+      body:JSON.stringify(params||{})
+    }).then(function(r){return r.json()});
+  }
+  return {rpc:rpc,authToken:token,setAuth:setToken,clearAuth:clearToken,SB_URL:SB_URL,SB_KEY:SB_KEY};
+})();
+window.APP=APP;
+window.__authReady=(function(){
+  var t=APP.authToken();
+  if(!t){location.replace('login.html');return Promise.resolve(null)}
+  return APP.rpc('app_me',{p_token:t}).then(function(j){
+    if(!j||!j.ok){APP.clearAuth();location.replace('login.html');return null}
+    return {token:t,member:j.member,perms:j.perms||{},catalog:j.catalog||[]};
+  }).catch(function(){
+    document.body.innerHTML='<div style="padding:48px;text-align:center;color:#F87171;font-size:15px">تعذّر الاتصال بالسيرفر. راجع الإنترنت وأعد تحميل الصفحة.</div>';
+    return null;
+  });
+})();
 </script>
 <script>
 /* ===== v5: واجهة مطابقة لبرنامج أحمد (7 تابات) ===== */
@@ -944,6 +977,352 @@ function boot(){
 }
 window.V5={parsePunchText:parsePunchText,boot:boot,go:go,shell:shell,devices:devices,tabDaily:tabDaily,tabDevices:tabDevices,tabExtract:tabExtract,tabSearch:tabSearch,tabEmp:tabEmp,tabSched:tabSched,tabTg:tabTg,mergePunches:mergePunches};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+
+/* ===== طبقة الصلاحيات ولوحة الإدارة والحساب ===== */
+(function(){
+var A=null, ADMIN=null, EDIT_ID=null;
+
+var PERM_BTN={dToday:'btn.dToday',dYest:'btn.dYest',dCalc:'btn.dCalc',dLive:'btn.dLive',dTime:'btn.dTime',dReboot:'btn.dReboot',dTg:'btn.dTg',dXls:'btn.dXls',
+dvAll:'btn.dvAll',dvTime:'btn.dvTime',dvAuto:'btn.dvAuto',dvManual:'btn.dvManual',dvSched:'btn.dvSched',dvNow:'btn.dvNow',dfSave:'btn.dfSave',dfNew:'btn.dfNew',dfTest:'btn.dfTest',dfDel:'btn.dfDel',
+exStart:'btn.exStart',exFolder:'btn.exFolder',exClear:'btn.exClear',exImport:'btn.exImport',
+sXls:'btn.sXls',
+eRun:'btn.eRun',eXls:'btn.eXls',eTg:'btn.eTg',
+emAdd:'btn.emAdd',emCsv:'btn.emCsv',emDemo:'btn.emDemo',emWipe:'btn.emWipe',scApply:'btn.scApply',scSaveAll:'btn.scSaveAll',scXls:'btn.scXls',scImport:'btn.scImport',scReload:'btn.scReload',scPhotos:'btn.scPhotos',
+tgSave:'btn.tgSave',tgKb:'btn.tgKb',tgReport:'btn.tgReport',zkSave:'btn.zkSave',zkTest:'btn.zkTest'};
+
+var TAB_LABEL={daily:'الحضور والغياب اليومي',devices:'إدارة أجهزة البصمة',extract:'سحب ودمج البيانات',search:'استعراض الحركات',emp:'تقرير موظف',sched:'مواعيد الموظفين',tg:'ربط التلجرام'};
+
+var ERR={bad_credentials:'اسم المستخدم أو كلمة المرور غير صحيحة.',throttled:'محاولات كثيرة. استنى ربع ساعة وجرّب تاني.',locked:'الحساب مقفول مؤقتاً بعد محاولات خاطئة. جرّب بعد شوية.',
+session_invalid:'انتهت الجلسة. سجّل الدخول من جديد.',forbidden:'مالكش صلاحية للعملية دي.',weak_length:'كلمة المرور لازم 10 حروف على الأقل.',
+weak_letters:'كلمة المرور لازم تحتوي على حروف.',weak_digits:'كلمة المرور لازم تحتوي على أرقام.',same_password:'كلمة المرور الجديدة نفس القديمة.',
+bad_name:'الاسم قصير جداً.',bad_username:'اسم المستخدم لازم 3-32 حرف (حروف إنجليزية وأرقام و _ . -).',bad_phone:'رقم الموبايل غير صحيح.',
+bad_email:'البريد الإلكتروني غير صحيح.',duplicate_username:'اسم المستخدم مستخدم بالفعل.',duplicate_phone:'رقم الموبايل مسجّل بالفعل.',
+duplicate_email:'البريد الإلكتروني مسجّل بالفعل.',not_found:'العنصر غير موجود.',bad_old:'كلمة المرور الحالية غير صحيحة.',
+cannot_disable_self:'مينفعش تعطّل حسابك أنت.',group_in_use:'المجموعة عليها موظفين. انقلهم الأول.',already_setup:'الإعداد تم بالفعل.'};
+function msg(e){return ERR[e]||('خطأ: '+e)}
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function elx(id){return document.getElementById(id)}
+function can(k){if(!A)return false;if(A.member&&A.member.is_admin)return true;return !!(A.perms&&A.perms[k])}
+function rpc(n,p){return window.APP.rpc(n,p||{},window.APP.authToken())}
+
+function toast(t){var d=document.createElement('div');
+ d.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#0B1220;border:1px solid #38BDF8;color:#E0F2FE;padding:10px 18px;border-radius:8px;z-index:9999;font:inherit;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.5)';
+ d.textContent=t;document.body.appendChild(d);setTimeout(function(){d.remove()},3200)}
+
+function myModal(title,html,wire){
+ var m=document.createElement('div');m.className='modal';
+ m.style.cssText='position:fixed;inset:0;background:rgba(2,6,23,.75);display:flex;align-items:center;justify-content:center;z-index:9000;padding:18px';
+ m.innerHTML='<div class="box" style="background:#1E293B;border:1px solid #334155;border-radius:12px;padding:18px;max-width:640px;width:100%;max-height:90vh;overflow:auto">'
+  +'<h2 style="margin:0 0 12px;font-size:16px;color:#38BDF8">'+esc(title)+'</h2><div id="amBody">'+html+'</div></div>';
+ document.body.appendChild(m); if(wire)wire(m); return m;
+}
+
+/* ---------- إخفاء غير المسموح ---------- */
+function hideDisallowed(){
+ if(!A)return;
+ Array.prototype.forEach.call(document.querySelectorAll('#v5tabs button[data-tab]'),function(b){
+  var id=b.getAttribute('data-tab'); if(id==='admin')return;
+  b.style.display=can('tab.'+id)?'':'none';
+ });
+ Array.prototype.forEach.call(document.querySelectorAll('#v5pane button[id]'),function(b){
+  var k=PERM_BTN[b.id]; if(k) b.style.display=can(k)?'':'none';
+ });
+}
+
+/* ---------- منع التنفيذ من غير صلاحية ---------- */
+document.addEventListener('click',function(ev){
+ if(!A||!ev.target||!ev.target.closest)return;
+ var tb=ev.target.closest('#v5tabs button[data-tab]');
+ if(tb){
+  var id=tb.getAttribute('data-tab');
+  if(id==='admin'){ev.stopPropagation();ev.preventDefault();openAdmin();return}
+  if(!can('tab.'+id)){ev.stopPropagation();ev.preventDefault();toast('مش عندك صلاحية لفتح الشاشة دي.')}
+  return;
+ }
+ var b=ev.target.closest('#v5pane button[id]');
+ if(b){var k=PERM_BTN[b.id];if(k&&!can(k)){ev.stopPropagation();ev.preventDefault();toast('مش عندك صلاحية لاستخدام الزر ده.')}}
+},true);
+
+function addAdminTab(){
+ var tabs=document.getElementById('v5tabs'); if(!tabs)return;
+ if(!A.member.is_admin)return;
+ if(tabs.querySelector('button[data-tab=admin]'))return;
+ var b=document.createElement('button'); b.setAttribute('data-tab','admin');
+ b.textContent='🔐 الإدارة والصلاحيات'; tabs.appendChild(b);
+}
+
+/* ---------- الهيدر ---------- */
+function injectHeader(){
+ var hdr=document.querySelector('#v5 .hdr'); if(!hdr||elx('uChip'))return;
+ var d=document.createElement('div'); d.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+ d.innerHTML='<span class="badge" id="uChip"></span><button class="b sec sm" id="btnAccount">حسابي</button><button class="b sec sm" id="btnLogout">خروج</button>';
+ hdr.appendChild(d);
+ elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' 👑':'');
+ elx('btnAccount').onclick=accountModal;
+ elx('btnLogout').onclick=doLogout;
+}
+function doLogout(){
+ rpc('app_logout',{p_token:window.APP.authToken()}).then(function(){window.APP.clearAuth();location.replace('login.html')})
+ .catch(function(){window.APP.clearAuth();location.replace('login.html')});
+}
+
+/* ---------- حسابي ---------- */
+function accountModal(force){
+ var m=myModal(force?'لازم تغيّر كلمة المرور قبل الاستخدام':'حسابي',
+  '<div class="row" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">'
+  +'<div class="fld"><label>الاسم</label><input id="acName" value="'+esc(A.member.name)+'"></div>'
+  +'<button class="b" id="acNameSave">حفظ الاسم</button></div>'
+  +'<div class="row" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">'
+  +'<div class="fld"><label>اسم المستخدم</label><input value="'+esc(A.member.username||'')+'" disabled></div>'
+  +'<div class="fld"><label>الموبايل</label><input value="'+esc(A.member.phone||'')+'" disabled></div>'
+  +'<div class="fld"><label>البريد</label><input value="'+esc(A.member.email||'')+'" disabled></div></div>'
+  +'<div class="msg warn" style="color:#F59E0B;font-size:12px;margin-bottom:10px">اسم المستخدم والموبايل والبريد بيتغيّروا من المدير فقط.</div>'
+  +'<div class="grp" style="border:1px solid #334155;border-radius:8px;padding:12px">'
+  +'<h3 style="color:#38BDF8;font-size:13px;margin:0 0 8px">تغيير كلمة المرور</h3>'
+  +'<div class="row" style="display:flex;gap:10px;flex-wrap:wrap">'
+  +'<div class="fld"><label>كلمة المرور الحالية</label><input type="password" id="acOld" autocomplete="current-password"></div>'
+  +'<div class="fld"><label>الجديدة (10 حروف على الأقل)</label><input type="password" id="acNew" autocomplete="new-password"></div>'
+  +'<div class="fld"><label>تأكيد الجديدة</label><input type="password" id="acNew2" autocomplete="new-password"></div>'
+  +'<button class="b" id="acPwSave">تغيير كلمة المرور</button></div>'
+  +'<div id="acMsg" style="margin-top:8px;font-size:12px"></div></div>'
+  +(force?'':'<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="b sec" id="acClose">إغلاق</button></div>'),
+ function(m){
+  if(!force&&elx('acClose'))elx('acClose').onclick=function(){m.remove()};
+  elx('acNameSave').onclick=function(){
+   var v=elx('acName').value.trim(); if(v.length<3){elx('acMsg').textContent='الاسم قصير جداً.';return}
+   rpc('me_change_name',{p_token:window.APP.authToken(),p_name:v}).then(function(j){
+    if(!j||!j.ok){elx('acMsg').textContent=msg(j&&j.error);return}
+    A.member=j.member; elx('uChip').textContent='👤 '+A.member.name+(A.member.group_name?(' · '+A.member.group_name):'')+(A.member.is_admin?' 👑':'');
+    toast('تم تغيير الاسم');
+   }).catch(function(){elx('acMsg').textContent='تعذّر الاتصال بالسيرفر.'});
+  };
+  elx('acPwSave').onclick=function(){
+   var o=elx('acOld').value,n=elx('acNew').value,n2=elx('acNew2').value;
+   if(n!==n2){elx('acMsg').style.color='#F87171';elx('acMsg').textContent='تأكيد كلمة المرور غير مطابق.';return}
+   if(n.length<10){elx('acMsg').style.color='#F87171';elx('acMsg').textContent='كلمة المرور لازم 10 حروف على الأقل.';return}
+   rpc('me_change_password',{p_token:window.APP.authToken(),p_old:o,p_new:n}).then(function(j){
+    if(!j||!j.ok){elx('acMsg').style.color='#F87171';elx('acMsg').textContent=msg(j&&j.error);return}
+    elx('acMsg').style.color='#34D399';elx('acMsg').textContent='تم تغيير كلمة المرور.';
+    A.member.must_change=false;
+    if(force){setTimeout(function(){m.remove();location.reload()},900)}
+   }).catch(function(){elx('acMsg').style.color='#F87171';elx('acMsg').textContent='تعذّر الاتصال بالسيرفر.'});
+  };
+ });
+ return m;
+}
+
+/* ---------- لوحة الإدارة ---------- */
+function openAdmin(){
+ if(!A||!A.member.is_admin){toast('لوحة الإدارة للمدير فقط.');return}
+ Array.prototype.forEach.call(document.querySelectorAll('#v5tabs button'),function(b){b.classList.toggle('on',b.getAttribute('data-tab')==='admin')});
+ var p=elx('v5pane'); p.innerHTML='<div class="grp"><div class="msg">جاري التحميل...</div></div>';
+ rpc('admin_state',{p_token:window.APP.authToken()}).then(function(j){
+  if(!j||!j.ok){p.innerHTML='<div class="grp"><div class="msg warn">'+esc(msg(j&&j.error))+'</div></div>';return}
+  ADMIN=j; renderAdmin(p);
+ }).catch(function(){p.innerHTML='<div class="grp"><div class="msg warn">تعذّر الاتصال بالسيرفر.</div></div>'});
+}
+
+function renderAdmin(p){
+ var gsel=(ADMIN.groups||[]).map(function(g){return '<option value="'+esc(g.id)+'">'+esc(g.name)+'</option>'}).join('');
+ p.innerHTML=
+ '<div class="grp"><h3>➕ إضافة / تعديل موظف</h3>'
+ +'<div class="row" style="display:flex;gap:10px;flex-wrap:wrap">'
+ +'<div class="fld"><label>الاسم</label><input id="amName" placeholder="محمد أحمد"></div>'
+ +'<div class="fld"><label>اسم المستخدم</label><input id="amUser" placeholder="mohamed" autocomplete="off"></div>'
+ +'<div class="fld"><label>رقم الموبايل</label><input id="amPhone" placeholder="01007766172" inputmode="tel"></div>'
+ +'<div class="fld"><label>البريد الإلكتروني</label><input id="amEmail" placeholder="name@company.com" inputmode="email"></div>'
+ +'</div><div class="row" style="display:flex;gap:10px;flex-wrap:wrap">'
+ +'<div class="fld"><label>كلمة المرور</label><input type="password" id="amPw" autocomplete="new-password"></div>'
+ +'<div class="fld"><label>تأكيد كلمة المرور</label><input type="password" id="amPw2" autocomplete="new-password"></div>'
+ +'<div class="fld"><label>المجموعة</label><select id="amGroup">'+gsel+'</select></div>'
+ +'<div class="fld"><label>الحالة</label><select id="amActive"><option value="1">مفعّل</option><option value="0">موقوف</option></select></div>'
+ +'<button class="b" id="amSave">حفظ الموظف</button>'
+ +'<button class="b sec" id="amReset">جديد</button></div>'
+ +'<div id="amMsg" style="font-size:12px;margin-top:6px"></div>'
+ +'<div class="msg" style="color:#94A3B8;font-size:11px;margin-top:6px">كلمة المرور بتتخزن مشفّرة (bcrypt) في قاعدة البيانات، ومش بترجع للصفحة أبداً.</div></div>'
+
+ +'<div class="grp"><h3>👥 الموظفون ('+(ADMIN.members||[]).length+')</h3><div id="amList"></div></div>'
+
+ +'<div class="grp"><h3>🔐 المجموعات والصلاحيات</h3>'
+ +'<div class="row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">'
+ +'<div class="fld"><label>المجموعة</label><select id="agSel">'+gsel+'</select></div>'
+ +'<div class="fld"><label>اسم المجموعة</label><input id="agName"></div>'
+ +'<div class="fld"><label>مدير نظام؟</label><select id="agAdmin"><option value="0">لا</option><option value="1">نعم</option></select></div>'
+ +'<button class="b" id="agSave">حفظ المجموعة والصلاحيات</button>'
+ +'<button class="b sec" id="agNew">مجموعة جديدة</button>'
+ +'<button class="b sec" id="agDel">حذف المجموعة</button></div>'
+ +'<div id="agMsg" style="font-size:12px;margin:6px 0"></div>'
+ +'<div id="agPerms"></div></div>'
+
+ +'<div class="grp"><h3>🧾 سجل العمليات</h3><button class="b sec" id="auLoad">تحميل آخر 100 عملية</button><div id="auList" style="margin-top:10px"></div></div>';
+
+ /* --- قائمة الموظفين --- */
+ var rows=(ADMIN.members||[]).map(function(m){
+  return '<tr><td>'+esc(m.name)+'</td><td dir="ltr">'+esc(m.username||'')+'</td><td dir="ltr">'+esc(m.phone||'')+'</td><td dir="ltr">'+esc(m.email||'')+'</td>'
+   +'<td>'+esc(m.group_name||'—')+(m.is_admin?' 👑':'')+'</td><td>'+(m.is_active?'<span style="color:#34D399">مفعّل</span>':'<span style="color:#F87171">موقوف</span>')+'</td>'
+   +'<td dir="ltr" style="font-size:11px;color:#94A3B8">'+esc(m.last_login_at?new Date(m.last_login_at).toLocaleString('ar-EG'):'—')+'</td>'
+   +'<td style="white-space:nowrap"><button class="b sec sm" data-edit="'+esc(m.id)+'">تعديل</button> '
+   +'<button class="b sec sm" data-reset="'+esc(m.id)+'">تصفير كلمة المرور</button> '
+   +'<button class="b sec sm" data-toggle="'+esc(m.id)+'">'+(m.is_active?'إيقاف':'تفعيل')+'</button></td></tr>';
+ }).join('');
+ elx('amList').innerHTML='<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+  +'<thead><tr style="color:#94A3B8;text-align:right">'
+  +['الاسم','اسم المستخدم','الموبايل','البريد','المجموعة','الحالة','آخر دخول','إجراءات'].map(function(h){return '<th style="padding:6px;border-bottom:1px solid #334155">'+h+'</th>'}).join('')
+  +'</tr></thead><tbody>'+rows+'</tbody></table></div>';
+
+ elx('amList').addEventListener('click',function(ev){
+  var b=ev.target.closest('button'); if(!b)return;
+  var id=b.getAttribute('data-edit')||b.getAttribute('data-reset')||b.getAttribute('data-toggle');
+  var m=(ADMIN.members||[]).filter(function(x){return x.id===id})[0]; if(!m)return;
+  if(b.hasAttribute('data-edit')){
+   EDIT_ID=m.id; elx('amName').value=m.name||''; elx('amUser').value=m.username||''; elx('amPhone').value=m.phone||'';
+   elx('amEmail').value=m.email||''; elx('amPw').value=''; elx('amPw2').value=''; elx('amGroup').value=m.group_id||'';
+   elx('amActive').value=m.is_active?'1':'0'; elx('amSave').textContent='تحديث الموظف';
+   elx('amMsg').style.color='#38BDF8'; elx('amMsg').textContent='بتعدّل: '+m.name;
+  }
+  if(b.hasAttribute('data-reset')){
+   myModal('تصفير كلمة المرور — '+m.name,
+    '<div class="fld"><label>كلمة المرور الجديدة</label><input type="password" id="rsPw" autocomplete="new-password"></div>'
+    +'<div class="fld" style="margin-top:8px"><label>تأكيد</label><input type="password" id="rsPw2" autocomplete="new-password"></div>'
+    +'<div id="rsMsg" style="font-size:12px;margin-top:8px"></div>'
+    +'<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="b sec" id="rsCancel">إلغاء</button><button class="b" id="rsOk">تصفير</button></div>',
+    function(mo){
+     elx('rsCancel').onclick=function(){mo.remove()};
+     elx('rsOk').onclick=function(){
+      var a=elx('rsPw').value,c=elx('rsPw2').value;
+      if(a!==c){elx('rsMsg').style.color='#F87171';elx('rsMsg').textContent='التأكيد غير مطابق.';return}
+      rpc('admin_reset_password',{p_token:window.APP.authToken(),p_id:m.id,p_new:a}).then(function(j){
+       if(!j||!j.ok){elx('rsMsg').style.color='#F87171';elx('rsMsg').textContent=msg(j&&j.error);return}
+       mo.remove(); toast('تم تصفير كلمة المرور. الموظف لازم يغيّرها أول دخول.');
+      });
+     };
+    });
+  }
+  if(b.hasAttribute('data-toggle')){
+   rpc('admin_save_member',{p_token:window.APP.authToken(),p_id:m.id,p_name:m.name,p_username:m.username,p_phone:m.phone,
+    p_email:m.email,p_password:null,p_group_id:m.group_id,p_is_active:!m.is_active}).then(function(j){
+     if(!j||!j.ok){toast(msg(j&&j.error));return}
+     refreshAdmin();
+   });
+  }
+ });
+
+ /* --- حفظ موظف --- */
+ elx('amReset').onclick=function(){EDIT_ID=null;['amName','amUser','amPhone','amEmail','amPw','amPw2'].forEach(function(i){elx(i).value=''});
+  elx('amSave').textContent='حفظ الموظف';elx('amMsg').textContent=''};
+ elx('amSave').onclick=function(){
+  var name=elx('amName').value.trim(),user=elx('amUser').value.trim(),phone=elx('amPhone').value.trim(),
+      email=elx('amEmail').value.trim(),pw=elx('amPw').value,pw2=elx('amPw2').value,grp=elx('amGroup').value||null,
+      act=elx('amActive').value==='1';
+  function bad(t){elx('amMsg').style.color='#F87171';elx('amMsg').textContent=t}
+  if(name.length<3)return bad('اكتب اسم الموظف.');
+  if(!EDIT_ID){
+   if(!/^[A-Za-z0-9_.-]{3,32}$/.test(user))return bad('اسم المستخدم 3-32 حرف إنجليزي/أرقام.');
+   if(pw.length<10)return bad('كلمة المرور 10 حروف على الأقل.');
+   if(pw!==pw2)return bad('تأكيد كلمة المرور غير مطابق.');
+  }
+  elx('amSave').disabled=true;
+  rpc('admin_save_member',{p_token:window.APP.authToken(),p_id:EDIT_ID,p_name:name,p_username:user,p_phone:phone,
+   p_email:email,p_password:EDIT_ID?null:pw,p_group_id:grp,p_is_active:act}).then(function(j){
+    elx('amSave').disabled=false;
+    if(!j||!j.ok){bad(msg(j&&j.error));return}
+    elx('amMsg').style.color='#34D399';elx('amMsg').textContent=EDIT_ID?'تم تحديث الموظف.':'تم إنشاء الموظف.';
+    EDIT_ID=null;elx('amSave').textContent='حفظ الموظف';
+    ['amName','amUser','amPhone','amEmail','amPw','amPw2'].forEach(function(i){elx(i).value=''});
+    refreshAdmin();
+   }).catch(function(){elx('amSave').disabled=false;bad('تعذّر الاتصال بالسيرفر.')});
+ };
+
+ /* --- المجموعات --- */
+ elx('agSel').onchange=function(){fillGroup(elx('agSel').value)};
+ elx('agNew').onclick=function(){elx('agNew').dataset.mode='new';elx('agName').value='';elx('agAdmin').value='0';
+  Array.prototype.forEach.call(document.querySelectorAll('#agPerms input[type=checkbox]'),function(c){c.checked=false});
+  elx('agMsg').style.color='#38BDF8';elx('agMsg').textContent='مجموعة جديدة: اكتب الاسم وعلّم الصلاحيات واحفظ.';};
+ elx('agSave').onclick=function(){
+  var name=elx('agName').value.trim(); if(name.length<2){elx('agMsg').style.color='#F87171';elx('agMsg').textContent='اكتب اسم المجموعة.';return}
+  var keys=[];Array.prototype.forEach.call(document.querySelectorAll('#agPerms input[type=checkbox]'),function(c){if(c.checked)keys.push(c.value)});
+  var isNew=elx('agNew').dataset.mode==='new';
+  rpc('admin_save_group',{p_token:window.APP.authToken(),p_id:isNew?null:elx('agSel').value,p_name:name,
+   p_is_admin:elx('agAdmin').value==='1',p_keys:keys}).then(function(j){
+    if(!j||!j.ok){elx('agMsg').style.color='#F87171';elx('agMsg').textContent=msg(j&&j.error);return}
+    elx('agNew').dataset.mode='';elx('agMsg').style.color='#34D399';elx('agMsg').textContent='تم حفظ المجموعة والصلاحيات.';
+    refreshAdmin();
+   });
+ };
+ elx('agDel').onclick=function(){
+  rpc('admin_delete_group',{p_token:window.APP.authToken(),p_id:elx('agSel').value}).then(function(j){
+   if(!j||!j.ok){elx('agMsg').style.color='#F87171';elx('agMsg').textContent=msg(j&&j.error);return}
+   refreshAdmin();
+  });
+ };
+ elx('auLoad').onclick=function(){
+  rpc('admin_audit',{p_token:window.APP.authToken(),p_limit:100}).then(function(j){
+   if(!j||!j.ok){elx('auList').innerHTML='<div class="msg warn">'+esc(msg(j&&j.error))+'</div>';return}
+   elx('auList').innerHTML='<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'
+    +'<thead><tr style="color:#94A3B8;text-align:right"><th style="padding:6px">الوقت</th><th>المستخدم</th><th>العملية</th><th>التفاصيل</th><th>IP</th></tr></thead><tbody>'
+    +j.rows.map(function(r){return '<tr><td dir="ltr" style="padding:5px;border-bottom:1px solid #263449">'+esc(new Date(r.at).toLocaleString('ar-EG'))+'</td><td>'+esc(r.actor||'—')+'</td><td>'+esc(r.action)+'</td><td dir="ltr" style="font-size:11px">'+esc(JSON.stringify(r.detail||{}))+'</td><td dir="ltr" style="font-size:11px">'+esc(r.ip||'')+'</td></tr>'}).join('')
+    +'</tbody></table></div>';
+  });
+ };
+
+ buildPerms();
+ if(ADMIN.groups&&ADMIN.groups.length){elx('agSel').value=ADMIN.groups[0].id;fillGroup(ADMIN.groups[0].id)}
+}
+
+function buildPerms(){
+ var cat=ADMIN.catalog||[], tabs=cat.filter(function(c){return c.kind==='tab'});
+ elx('agPerms').innerHTML=tabs.map(function(t){
+  var btns=cat.filter(function(c){return c.parent===t.key});
+  return '<div style="border:1px solid #334155;border-radius:8px;padding:10px;margin-bottom:10px">'
+   +'<label style="display:flex;gap:8px;align-items:center;font-weight:700;color:#38BDF8">'
+   +'<input type="checkbox" data-tabkey="'+esc(t.key)+'" value="'+esc(t.key)+'"> '+esc(t.label)+'</label>'
+   +'<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;padding-right:18px">'
+   +btns.map(function(b){return '<label style="display:flex;gap:6px;align-items:center;font-size:12px;color:#CBD5E1">'
+     +'<input type="checkbox" data-parent="'+esc(t.key)+'" value="'+esc(b.key)+'"> '+esc(b.label.replace(/^زر: /,''))+'</label>'}).join('')
+   +'</div></div>';
+ }).join('');
+ Array.prototype.forEach.call(document.querySelectorAll('#agPerms input[data-tabkey]'),function(c){
+  c.onchange=function(){
+   var k=c.getAttribute('data-tabkey');
+   Array.prototype.forEach.call(document.querySelectorAll('#agPerms input[data-parent="'+k+'"]'),function(x){x.checked=c.checked});
+  };
+ });
+}
+function fillGroup(gid){
+ var g=(ADMIN.groups||[]).filter(function(x){return x.id===gid})[0]; if(!g)return;
+ elx('agName').value=g.name; elx('agAdmin').value=g.is_admin?'1':'0';
+ var set={};(g.perms||[]).forEach(function(k){set[k]=true});
+ Array.prototype.forEach.call(document.querySelectorAll('#agPerms input[type=checkbox]'),function(c){c.checked=!!set[c.value]});
+ elx('agNew').dataset.mode='';
+ elx('agMsg').textContent='';
+}
+function refreshAdmin(){
+ rpc('admin_state',{p_token:window.APP.authToken()}).then(function(j){
+  if(!j||!j.ok)return; ADMIN=j;
+  var keep=elx('agSel')?elx('agSel').value:null;
+  renderAdmin(elx('v5pane'));
+  if(keep&&elx('agSel')){elx('agSel').value=keep;fillGroup(keep)}
+ });
+}
+
+/* ---------- التشغيل ---------- */
+function start(){
+ A=window.__AUTH;
+ if(!A)return;
+ addAdminTab();
+ injectHeader();
+ hideDisallowed();
+ var mo=new MutationObserver(function(){hideDisallowed()});
+ var pane=elx('v5pane'); if(pane)mo.observe(pane,{childList:true,subtree:true});
+ if(A.member&&A.member.must_change){accountModal(true)}
+}
+window.__authReady.then(function(a){
+ if(!a)return; window.__AUTH=a;
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(start,0)});
+ else setTimeout(start,0);
+});
 })();
 
 </script>
