@@ -1011,12 +1011,17 @@ function toast(t){var d=document.createElement('div');
  d.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:26px;background:#0B1220;border:1px solid #38BDF8;color:#E0F2FE;padding:10px 18px;border-radius:8px;z-index:9999;font:inherit;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.5)';
  d.textContent=t;document.body.appendChild(d);setTimeout(function(){d.remove()},3200)}
 
-function myModal(title,html,wire){
+function myModal(title,html,wire,onClose){
  var m=document.createElement('div');m.className='modal';
  m.style.cssText='position:fixed;inset:0;background:rgba(2,6,23,.75);display:flex;align-items:center;justify-content:center;z-index:9000;padding:18px';
  m.innerHTML='<div class="box" style="background:#1E293B;border:1px solid #334155;border-radius:12px;padding:18px;max-width:640px;width:100%;max-height:90vh;overflow:auto">'
-  +'<h2 style="margin:0 0 12px;font-size:16px;color:#38BDF8">'+esc(title)+'</h2><div id="amBody">'+html+'</div></div>';
- document.body.appendChild(m); if(wire)wire(m); return m;
+  +'<div style="display:flex;align-items:flex-start;gap:8px;margin:0 0 12px">'
+  +'<h2 style="margin:0;font-size:16px;color:#38BDF8;flex:1">'+esc(title)+'</h2>'
+  +(onClose?'<button type="button" id="amX" title="إغلاق" aria-label="إغلاق" style="background:transparent;border:1px solid #475569;color:#CBD5E1;border-radius:6px;width:30px;height:30px;line-height:1;cursor:pointer;font-size:15px;flex:none">&#10005;</button>':'')
+  +'</div><div id="amBody">'+html+'</div></div>';
+ document.body.appendChild(m);
+ if(onClose){var x=elx('amX'); if(x)x.onclick=function(){onClose(m)}}
+ if(wire)wire(m); return m;
 }
 
 /* ---------- إخفاء غير المسموح ---------- */
@@ -1068,6 +1073,22 @@ function doLogout(){
  .catch(function(){window.APP.clearAuth();location.replace('login.html')});
 }
 
+/* ---------- تنبيه كلمة المرور المؤقتة ---------- */
+var PWFLAG='att-pw-pending';
+function pwPending(){try{return localStorage.getItem(PWFLAG)==='1'}catch(e){return false}}
+function setPwPending(v){try{if(v)localStorage.setItem(PWFLAG,'1');else localStorage.removeItem(PWFLAG)}catch(e){}}
+function showPwReminder(){
+ var hdr=document.querySelector('#v5 .hdr'); if(!hdr||elx('pwRemind'))return;
+ var b=document.createElement('span'); b.className='badge'; b.id='pwRemind';
+ b.style.cssText='cursor:pointer;background:#7C2D12;border:1px solid #F59E0B;color:#FDE68A';
+ b.textContent='⚠ كلمة المرور لسه مؤقتة — اضغط للتغيير';
+ b.title='لسه بتستخدم كلمة المرور المؤقتة. اضغط هنا لتغييرها.';
+ b.onclick=function(){accountModal(true)};
+ hdr.appendChild(b);
+}
+function hidePwReminder(){var e=elx('pwRemind'); if(e)e.remove()}
+function dismissPw(m){setPwPending(true);showPwReminder();if(m)m.remove()}
+
 /* ---------- حسابي ---------- */
 function accountModal(force){
  var m=myModal(force?'لازم تغيّر كلمة المرور قبل الاستخدام':'حسابي',
@@ -1087,9 +1108,11 @@ function accountModal(force){
   +'<div class="fld"><label>تأكيد الجديدة</label><input type="password" id="acNew2" autocomplete="new-password"></div>'
   +'<button class="b" id="acPwSave">تغيير كلمة المرور</button></div>'
   +'<div id="acMsg" style="margin-top:8px;font-size:12px"></div></div>'
-  +(force?'':'<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="b sec" id="acClose">إغلاق</button></div>'),
+  +'<div class="row" style="margin-top:12px;justify-content:space-between;align-items:center;gap:10px">'
+  +'<span style="font-size:11px;color:#94A3B8">'+(force?'تقدر تأجّلها وتغيّرها بعدين من زر «حسابي» فوق.':'')+'</span>'
+  +'<button class="b sec" id="acClose">إغلاق</button></div>',
  function(m){
-  if(!force&&elx('acClose'))elx('acClose').onclick=function(){m.remove()};
+  if(elx('acClose'))elx('acClose').onclick=function(){if(force){dismissPw(m)}else{m.remove()}};
   elx('acNameSave').onclick=function(){
    var v=elx('acName').value.trim(); if(v.length<3){elx('acMsg').textContent='الاسم قصير جداً.';return}
    rpc('me_change_name',{p_token:window.APP.authToken(),p_name:v}).then(function(j){
@@ -1105,11 +1128,11 @@ function accountModal(force){
    rpc('me_change_password',{p_token:window.APP.authToken(),p_old:o,p_new:n}).then(function(j){
     if(!j||!j.ok){elx('acMsg').style.color='#F87171';elx('acMsg').textContent=msg(j&&j.error);return}
     elx('acMsg').style.color='#34D399';elx('acMsg').textContent='تم تغيير كلمة المرور.';
-    A.member.must_change=false;
+    A.member.must_change=false; setPwPending(false); hidePwReminder();
     if(force){setTimeout(function(){m.remove();location.reload()},900)}
    }).catch(function(){elx('acMsg').style.color='#F87171';elx('acMsg').textContent='تعذّر الاتصال بالسيرفر.'});
   };
- });
+ }, force?function(mm){dismissPw(mm)}:null);
  return m;
 }
 
@@ -1316,7 +1339,9 @@ function start(){
  hideDisallowed();
  var mo=new MutationObserver(function(){hideDisallowed()});
  var pane=elx('v5pane'); if(pane)mo.observe(pane,{childList:true,subtree:true});
- if(A.member&&A.member.must_change){accountModal(true)}
+ if(A.member&&A.member.must_change){
+  if(pwPending())showPwReminder(); else accountModal(true);
+ }
 }
 window.__authReady.then(function(a){
  if(!a)return; window.__AUTH=a;
