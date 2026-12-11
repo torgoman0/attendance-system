@@ -1325,6 +1325,148 @@ window.__authReady.then(function(a){
 });
 })();
 
+
+/* ---- sync ---- */
+/* ===== مزامنة بيانات الحضور مع قاعدة البيانات (تعمل من أي جهاز) ===== */
+(function(){
+  var A=null, pullOK=false, pushing=false, timer=null, badge=null;
+  var PKEY='att-pushed-v1';
+  var ORI=window.save;
+
+  function pushedGet(){try{return JSON.parse(localStorage.getItem(PKEY)||'{}')}catch(e){return {}}}
+  function pushedMark(keys){
+    var o=pushedGet(),n=0;
+    keys.forEach(function(k){if(!o[k]){o[k]=1;n++}});
+    if(!n)return;
+    var ks=Object.keys(o);
+    if(ks.length>80000){var o2={};ks.slice(-50000).forEach(function(k){o2[k]=1});o=o2}
+    try{localStorage.setItem(PKEY,JSON.stringify(o))}catch(e){}
+  }
+  function kp(p){return (p&&p.c)+'|'+(p&&p.t)+'|'+((p&&p.dev)||'')}
+  function state(s,cls){
+    if(!badge){
+      var h=document.querySelector('.hdr'); if(!h)return;
+      badge=document.createElement('span'); badge.id='bdSync'; h.appendChild(badge);
+      badge.style.cursor='pointer'; badge.title='اضغط للمزامنة الآن';
+      badge.onclick=function(){manual()};
+    }
+    badge.textContent=s; badge.className='badge'+(cls?' '+cls:'');
+  }
+  function saveLocal(){try{ORI&&ORI.apply(null,arguments)}catch(e){}}
+  function rerender(){
+    try{var b=document.querySelector('#v5tabs button.on')||document.querySelector('#v5tabs button'); if(b)b.click()}catch(e){}
+  }
+  function pendingPunches(){
+    var ps=(S&&S.punches)||[], o=pushedGet(), out=[];
+    for(var i=0;i<ps.length;i++){var k=kp(ps[i]); if(!o[k])out.push(ps[i])}
+    return out;
+  }
+  function pushPunches(list){
+    if(!A||!list.length)return Promise.resolve();
+    var chunk=list.slice(0,3000);
+    return APP.rpc('att_push_punches',{p_token:A.token,p_punches:chunk}).then(function(j){
+      if(j&&j.ok){pushedMark(chunk.map(kp)); if(list.length>chunk.length)return pushPunches(list.slice(chunk.length))}
+    });
+  }
+  function pushAll(){
+    if(!A)return Promise.resolve();
+    return APP.rpc('att_push',{
+      p_token:A.token,
+      p_emps:(S.emps||[]),
+      p_devices:(S.devices||[]),
+      p_sched:(S.sched||{}),
+      p_settings:{tg:(S.tg||{}),ui:(S.ui||{})}
+    });
+  }
+  function flush(){
+    if(!A||!pullOK)return Promise.resolve();
+    if(pushing)return Promise.resolve();
+    pushing=true;
+    var pend=pendingPunches();
+    state('⏳ جاري الحفظ...','');
+    var p=pend.length?pushPunches(pend):Promise.resolve();
+    return p.then(function(){return pushAll()}).then(function(j){
+      pushing=false;
+      if(j&&j.ok)state('☁ متزامن','ok');
+      else state('⚠ لم يتم الحفظ على السيرفر — بياناتك محفوظة على الجهاز','warn');
+    }).catch(function(){
+      pushing=false;
+      state('⚠ لم يتم الحفظ على السيرفر — بياناتك محفوظة على الجهاز','warn');
+    });
+  }
+  function schedule(){
+    if(timer)clearTimeout(timer);
+    timer=setTimeout(function(){timer=null;flush()},1500);
+  }
+  function initial(){
+    var newest=null;
+    (S.punches||[]).forEach(function(p){if(p&&p.t&&(!newest||p.t>newest))newest=p.t});
+    state('☁ جاري المزامنة...','');
+    return APP.rpc('att_pull',{p_token:A.token,p_since:newest}).then(function(j){
+      if(!j||!j.ok){state('⚠ غير متصل بالسيرفر — شغّال على بيانات الجهاز','warn');return}
+      pullOK=true;
+      var sEmps=j.emps||[], sDevs=j.devices||[], sSched=j.sched||{}, sSet=j.settings||{};
+      var hasServer=(j.total_punches>0)||sEmps.length>0||sDevs.length>0;
+      if(!hasServer){
+        var all=(S.punches||[]).slice();
+        return pushPunches(all).then(function(){return pushAll()}).then(function(){
+          state('☁ تم رفع بيانات هذا الجهاز للسيرفر','ok');
+        });
+      }
+      if(sEmps.length)S.emps=sEmps;
+      if(sDevs.length)S.devices=sDevs;
+      if(sSched&&Object.keys(sSched).length)S.sched=sSched;
+      if(sSet.tg){S.tg=S.tg||{};Object.keys(sSet.tg).forEach(function(k){S.tg[k]=sSet.tg[k]})}
+      if(sSet.ui){S.ui=S.ui||{};Object.keys(sSet.ui).forEach(function(k){S.ui[k]=sSet.ui[k]})}
+      var seen={}, added=0;
+      (S.punches||[]).forEach(function(p){seen[kp(p)]=1});
+      (j.punches||[]).forEach(function(p){var k=kp(p);if(!seen[k]){S.punches.push(p);seen[k]=1;added++}});
+      S.punches.sort(function(a,b){return a.t<b.t?-1:a.t>b.t?1:0});
+      saveLocal(); rerender();
+      state('☁ متزامن — '+S.punches.length+' بصمة','ok');
+      var pend=pendingPunches();
+      if(pend.length)return pushPunches(pend).then(function(){return pushAll()});
+    }).catch(function(){state('⚠ غير متصل بالسيرفر — شغّال على بيانات الجهاز','warn')});
+  }
+  function manual(){
+    if(!A)return;
+    state('⏳ جاري المزامنة...','');
+    var newest=null;
+    (S.punches||[]).forEach(function(p){if(p&&p.t&&(!newest||p.t>newest))newest=p.t});
+    APP.rpc('att_pull',{p_token:A.token,p_since:null}).then(function(j){
+      if(!j||!j.ok){state('⚠ غير متصل بالسيرفر','warn');return}
+      pullOK=true;
+      var seen={},added=0;
+      (S.punches||[]).forEach(function(p){seen[kp(p)]=1});
+      (j.punches||[]).forEach(function(p){var k=kp(p);if(!seen[k]){S.punches.push(p);seen[k]=1;added++}});
+      S.punches.sort(function(a,b){return a.t<b.t?-1:a.t>b.t?1:0});
+      if((j.emps||[]).length)S.emps=j.emps;
+      if((j.devices||[]).length)S.devices=j.devices;
+      if(j.sched&&Object.keys(j.sched).length)S.sched=j.sched;
+      saveLocal(); rerender();
+      return flush().then(function(){state('☁ متزامن — '+S.punches.length+' بصمة','ok')});
+    }).catch(function(){state('⚠ غير متصل بالسيرفر','warn')});
+  }
+  window.__syncNow=manual;
+
+  window.save=function(){
+    saveLocal.apply(null,arguments);
+    schedule();
+  };
+
+  function boot(){
+    A=window.__AUTH||null;
+    if(!A||!A.token){state('⚠ غير مسجّل','warn');return}
+    initial();
+  }
+  var tries=0;
+  (function wait(){
+    if(window.__AUTH&&document.querySelector('#v5tabs')){setTimeout(boot,50);return}
+    if(++tries>120)return;
+    setTimeout(wait,100);
+  })();
+})();
+
 </script>
 </body>
 </html>
