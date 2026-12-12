@@ -375,10 +375,13 @@ function sendDailyTelegram(){
   telegramSend(t.token,t.chat,txt).then(function(){toast('اتبعت للتلجرام')}).catch(function(e){telegramError('إرسال التقرير للتلجرام',e)});
 }
 
+function dlFile(f){
+  var a=document.createElement('a');a.href=f;a.download=f;document.body.appendChild(a);a.click();a.remove();
+}
 function batBox(){
   return '<div class="row" style="margin-top:10px">'
-   +'<a class="b" href="RUN-local.bat" download="RUN-local.bat" style="display:inline-block;text-decoration:none">⬇️ تحميل RUN-local.bat</a>'
-   +'<a class="b sec" href="zk-local.py" download="zk-local.py" style="display:inline-block;text-decoration:none">⬇️ تحميل ملف الأداة zk-local.py</a></div>'
+   +'<button class="b" onclick="dlFile(\'RUN-local.bat\')">⬇️ تحميل RUN-local.bat</button>'
+   +'<button class="b sec" onclick="dlFile(\'zk-local.py\')">⬇️ تحميل ملف الأداة zk-local.py</button></div>'
    +'<div class="tiny" style="margin-top:6px">نزّل الملفين في نفس الفولدر على الكمبيوتر اللي على نفس شبكة الأجهزة، وبعد كده دبل كليك على RUN-local.bat. الأداة بتنزّل أي ملف ناقص لوحدها أول مرة. لو ظهر تحذير أمان من ويندوز اضغط «تشغيل».</div>';
 }
 function helperState(){
