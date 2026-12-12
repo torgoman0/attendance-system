@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://gapxwmsmsusyvctwicdn.supabase.co http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://gapxwmsmsusyvctwicdn.supabase.co https://api.telegram.org http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>نظام إدارة أجهزة البصمة المتعددة ZKTeco المدمج مع التلجرام</title>
 <style>
@@ -12,6 +12,8 @@ html,body{margin:0;padding:0;background:#0F172A;color:#F8FAFC;font-family:"Segoe
 </head>
 <body>
 <script>
+function publicTg(o){var r={}; ['chat','botName','poll','live','bot'].forEach(function(k){if(o&&Object.prototype.hasOwnProperty.call(o,k))r[k]=o[k]});return r}
+function cleanStore(o){return Object.assign({},o,{tg:publicTg(o&&o.tg)})}
 /* ===== storage layer: local browser storage now, swappable to Supabase later ===== */
 var Store={
   mode:'local',
@@ -24,13 +26,13 @@ var Store={
     }catch(e){return null}
   },
   write:function(o){
-    try{localStorage.setItem(this.key,JSON.stringify(o));return true}catch(e){return false}
+    try{localStorage.setItem(this.key,JSON.stringify(cleanStore(o)));return true}catch(e){return false}
   },
-  exportText:function(){return JSON.stringify(S,null,1)},
+  exportText:function(){return JSON.stringify(cleanStore(S),null,1)},
   importText:function(txt){
     var o=JSON.parse(txt);
     if(!o)throw new Error('bad backup');
-    return o;
+    return cleanStore(o);
   }
 };
 window.Store=Store;
@@ -40,6 +42,7 @@ function load(){var o=Store.read();if(!o)return false;S=o;return true}
 function save(){Store.write(S)}
 window.save=save; window.load=load;
 if(!load())S=blank();
+if(S.tg&&Object.prototype.hasOwnProperty.call(S.tg,'token')){S.tg=publicTg(S.tg);Store.write(S)}
 S.emps=S.emps||[];S.punches=S.punches||[];S.devices=S.devices||[];S.sched=S.sched||{};S.ui=S.ui||{};
 </script>
 <script>
@@ -150,7 +153,31 @@ function csv(rows,name){var t='\ufeff'+rows.map(function(r){return r.map(functio
 function devices(){S.devices=S.devices||[];if(!S.devices.length)S.devices.push({id:'d1',name:'جهاز البصمة',ip:'192.168.1.100',port:4370,key:'',location:'',enabled:true});return S.devices}
 function devName(id){var d=devices().filter(function(x){return x.id===id})[0];return d?d.name:'—'}
 function sched(code){S.sched=S.sched||{};if(!S.sched[code])S.sched[code]={in:'08:30',out:'16:30',grace:15,phone:'',chat:''};return S.sched[code]}
-function tg(){S.tg=S.tg||{token:'',chat:'',poll:3,live:false,bot:false};return S.tg}
+function tg(){S.tg=S.tg||{chat:'',poll:3,live:false,bot:false};return Object.assign({},S.tg,{token:tgLocalToken()})}
+function tgCan(key){var a=window.__AUTH;return !!(a&&a.member&&(a.member.is_admin||(a.perms&&a.perms[key])))}
+function tgKey(){var a=window.__AUTH;return a&&a.member&&a.member.id?'att-telegram-local-v1:'+a.member.id:''}
+function tgLocalToken(){try{var k=tgKey();return k?localStorage.getItem(k)||'':''}catch(e){return ''}}
+function tgValidToken(t){return /^[0-9]+:[A-Za-z0-9_-]{25,}$/.test(t)}
+function tgValidChat(c){return /^-?[1-9][0-9]{0,19}$/.test(c)||/^@[A-Za-z][A-Za-z0-9_]{4,31}$/.test(c)}
+// Replace this transport to use a server-side proxy. The action handlers do not call fetch.
+async function telegramRequest(token,method,fields){
+  if(!tgValidToken(token))throw new Error('توكن البوت غير صحيح.');
+  if(fields.chat_id&&!tgValidChat(fields.chat_id))throw new Error('معرّف الشات غير صحيح.');
+  var response;
+  try{
+    response=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',body:new URLSearchParams(fields),credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+  }catch(e){throw new Error('تعذّر الاتصال بتلجرام. راجع الإنترنت وحاول تاني.');}
+  var j=await response.json().catch(function(){return null});
+  if(!response.ok||!j||j.ok!==true)throw new Error(j&&j.description?String(j.description).split(token).join('[hidden]'):'Telegram HTTP '+response.status);
+  return j.result;
+}
+function telegramSend(token,chat,text,keyboard){
+  var body={chat_id:chat,text:text};
+  if(keyboard)body.reply_markup=JSON.stringify({keyboard:[[{text:'تقرير اليوم'},{text:'الغائبين'}],[{text:'حالة الأجهزة'},{text:'مساعدة'}]],resize_keyboard:true});
+  return telegramRequest(token,'sendMessage',body);
+}
+function telegramError(title,e){modal(title,'<div class="msg warn">'+esc(e.message||'تلجرام رفض الطلب.')+'</div>')}
+
 function local(){return location.hostname==='127.0.0.1'||location.hostname==='localhost'}
 function api(){return local()?'':'http://127.0.0.1:8765'}
 function zkKey(){return String(window.ZK_KEY||(S&&S.zkKey)||'').trim()}
@@ -344,12 +371,8 @@ function sendDailyTelegram(){
   var d=el('dDate').value||todayKey(), r=dailyRows(d), t=tg();
   if(!t.token||!t.chat){modal('إرسال التقرير للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار» وحط التوكن ومعرف الشات.</div>');return}
   var txt='تقرير الحضور الموحد — '+dmy(d)+'\nحاضرين: '+r.present.length+'\nغائبين: '+r.absent.filter(function(x){return !x.soft}).length;
-  zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
-    .then(function(x){return x.json()}).then(function(j){
-      if(j&&j.ok===false){modal('إرسال التقرير للتلجرام','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}
-      toast('اتبعت للتلجرام');
-    })
-    .catch(function(err){if(!keyProblem(err,'إرسال التقرير للتلجرام'))modal('إرسال التقرير للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح لوحده مينفعش يبعت للتلجرام من غير ما التوكن يبقى مكشوف.<br><br>شغّل الأداة وجرب تاني.</div>')});
+  if(!tgCan('btn.dTg'))return;
+  telegramSend(t.token,t.chat,txt).then(function(){toast('اتبعت للتلجرام')}).catch(function(e){telegramError('إرسال التقرير للتلجرام',e)});
 }
 
 function helperState(){
@@ -717,12 +740,8 @@ function sendEmpTelegram(){
   if(!t.token||!t.chat){modal('إرسال للتلجرام','<div class="msg warn">إعدادات التلجرام مش مكتملة. روح تاب «📱 ربط التلجرام وكيبورد الأزرار».</div>');return}
   var present=r.rows.filter(function(x){return x.n>0}).length, absent=r.rows.filter(function(x){return x.st==='غائب'}).length;
   var txt='تقرير الموظف: '+r.e.name+' ('+r.e.code+')\nمن '+dmy(el('eFrom').value)+' إلى '+dmy(el('eTo').value)+'\nأيام حضور: '+present+'\nأيام غياب: '+absent;
-  zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:t.chat,text:txt})})
-    .then(function(x){return x.json()}).then(function(j){
-      if(j&&j.ok===false){modal('إرسال للتلجرام','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}
-      toast('اتبعت للتلجرام');
-    })
-    .catch(function(err){if(!keyProblem(err,'إرسال للتلجرام'))modal('إرسال للتلجرام','<div class="msg warn">إرسال التلجرام محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+  if(!tgCan('btn.eTg'))return;
+  telegramSend(t.token,t.chat,txt).then(function(){toast('اتبعت للتلجرام')}).catch(function(e){telegramError('إرسال للتلجرام',e)});
 }
 
 /* ================= tab 6: schedules + telegram links ================= */
@@ -825,17 +844,17 @@ function drawSched(){
       delete (S.sched||{})[code]; save(); fillDeptSelect(); drawSched(); refreshBadges(); return;
     }
     if(act==='link'){
-      var bot=((tg().token||'').split(':')[0])||'BOT';
-      var lk='https://t.me/'+(S.tg&&S.tg.botName?S.tg.botName:('bot'+bot))+'?start='+code;
+      var bot=tg().botName;
+      if(!bot||!/^\w{5,32}$/.test(bot)){toast('احفظ اسم البوت في إعدادات التلجرام الأول');return;}
+      var lk='https://t.me/'+bot+'?start='+encodeURIComponent(code);
       modal('لينك تفعيل التلجرام','<div class="msg">لينك التفعيل للموظف <b>'+esc(code)+'</b>:<br><br><span style="direction:ltr;display:inline-block">'+esc(lk)+'</span><br><br class="tiny">اللينك بيشتغل بعد ما تحط توكن البوت واسم البوت في تاب التلجرام.</div>');
       return;
     }
     if(act==='test'){
       var s=sched(code), t=tg();
       if(!t.token||!s.chat){modal('إرسال تجربة','<div class="msg warn">محتاج توكن البوت ومعرف التلجرام للموظف.</div>');return}
-      zfetch('/api/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t.token,chat:s.chat,text:'رسالة تجربة من نظام البصمة ✅'})})
-        .then(function(r){return r.json()}).then(function(j){if(j&&j.ok===false){modal('إرسال تجربة','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الرسالة.')+'</div>');return}toast('اتبعت')})
-        .catch(function(err){if(!keyProblem(err,'إرسال تجربة'))modal('إرسال تجربة','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+      if(!tgCan('btn.tgKb'))return;
+      telegramSend(t.token,String(s.chat).trim(),'رسالة تجربة من نظام البصمة ✅').then(function(){toast('اتبعت')}).catch(function(e){telegramError('إرسال تجربة',e)});
     }
   });
 }
@@ -918,47 +937,58 @@ function zkTest(){
 function tabTg(p){
   var t=tg();
   p.innerHTML='<div class="grp"><h3>📱 ربط بوت التلجرام (Telegram Bot Integration)</h3>'
-   +'<div class="tiny">البوت بيبعت التقارير اليومية وكيبورد الأزرار للموظفين والإدارة. الإرسال الفعلي بيتنفذ من الأداة المحلية عشان التوكن ميبقاش مكشوف في المتصفح.</div>'
+   +'<div class="tiny">إرسال التقارير يدويًا بيشتغل من المتصفح من غير الأداة المحلية. التوكن بيتحفظ في المتصفح ده للحساب ده، ومش بيتزامن أو يدخل في النسخ الاحتياطية. استخدم جهاز تثق فيه.</div>'
    +'<div class="row" style="margin-top:10px"><div class="fld" style="flex:1"><label>توكن البوت (Bot Token):</label>'
-   +'<input id="tgToken" value="'+esc(t.token||'')+'" placeholder="123456:ABC-DEF..." style="direction:ltr"></div></div>'
+   +'<input id="tgToken" type="password" autocomplete="off" spellcheck="false" placeholder="'+(t.token?'التوكن محفوظ على المتصفح ده':'الصق التوكن الجديد')+'" style="direction:ltr"></div></div>'
    +'<div class="row"><div class="fld"><label>معرف الشات / الجروب (Chat ID):</label><input id="tgChat" value="'+esc(t.chat||'')+'" placeholder="-1001234567890" style="width:220px;direction:ltr"></div>'
    +'<div class="fld"><label>اسم البوت (بدون @):</label><input id="tgName" value="'+esc(t.botName||'')+'" placeholder="my_attendance_bot" style="width:200px;direction:ltr"></div></div>'
-   +'<label class="chk"><input type="checkbox" id="tgLive" '+(t.live?'checked':'')+'> المراقبة الحية للحركات (بعت تنبيه مع كل بصمة جديدة)</label>'
-   +'<label class="chk"><input type="checkbox" id="tgBot" '+(t.bot?'checked':'')+'> تشغيل استقبال أوامر البوت وكيبورد الأزرار</label>'
-   +'<div class="row"><div class="fld"><label>مدة التحديث (ثواني):</label><input id="tgPoll" value="'+esc(t.poll||3)+'" style="width:80px;text-align:center"></div></div>'
+   +'<div class="tiny" style="margin-top:10px">تنبيهات البصمات التلقائية والرد على أوامر البوت محتاجين خدمة تشتغل باستمرار، ومش متاحين من الصفحة دي.</div>'
    +'<div class="row" style="margin-top:10px"><button class="b" id="tgSave">💾 حفظ الإعدادات</button>'
+   +'<button class="b sec" id="tgCheck">اختبار الاتصال (من غير رسالة)</button>'
+   +'<button class="b sec" id="tgForget">حذف التوكن من الجهاز</button>'
    +'<button class="b sec" id="tgKb">⌨️ إرسال كيبورد الأزرار للتأكد</button>'
    +'<button class="b sec" id="tgReport">📤 إرسال التقرير الموحد لليوم الآن</button></div>'
    +'<div id="tgState"></div></div>'
    +'<div class="grp"><h3>🔑 مفتاح الأداة المحلية (Local helper key)</h3>'
-   +'<div class="tiny">الأداة المحلية بتولّد مفتاح عشوائي أول مرة تشتغل، وبيظهر في شباك الأداة وفي ملف local_key.txt جنبها. المفتاح بيحمي أوامر الأجهزة والتلجرام، ومفيش نسخة منه على الموقع. لو الصفحة مفتوحة من الأداة نفسها (127.0.0.1) مش محتاج تكتبه.</div>'
+   +'<div class="tiny">الأداة المحلية بتولّد مفتاح عشوائي أول مرة تشتغل، وبيظهر في شباك الأداة وفي ملف local_key.txt جنبها. المفتاح بيحمي أوامر أجهزة البصمة، ومفيش نسخة منه على الموقع. لو الصفحة مفتوحة من الأداة نفسها (127.0.0.1) مش محتاج تكتبه.</div>'
    +'<div class="row" style="margin-top:8px"><div class="fld" style="flex:1"><label>المفتاح:</label><input id="zkKey" value="'+esc((S.zkKey||''))+'" placeholder="الصق المفتاح هنا..." style="direction:ltr"></div>'
    +'<button class="b" id="zkSave">💾 حفظ المفتاح</button>'
    +'<button class="b sec" id="zkTest">⚡ اختبار الاتصال بالأداة</button></div>'
    +'<div class="tiny" id="zkState"></div></div>'
-   +'<div class="grp"><h3>الأوامر المتاحة في البوت</h3><div class="tiny" style="line-height:1.9">'
-   +'/today — تقرير الحضور والغياب لليوم<br>/employee كود — تقرير موظف<br>/absent — قائمة الغائبين<br>/devices — حالة الأجهزة<br>/help — المساعدة</div></div>';
+  ;
+  function notice(text){var e=el('tgState');if(e)e.textContent=text}
+  var tok=el('tgToken');
   el('tgSave').onclick=function(){
-    S.tg={token:el('tgToken').value.trim(),chat:el('tgChat').value.trim(),botName:el('tgName').value.trim(),
-      live:el('tgLive').checked,bot:el('tgBot').checked,poll:+el('tgPoll').value||3};
-    save();refreshBadges();toast('تم حفظ إعدادات التلجرام');
+    if(!tgCan('btn.tgSave'))return;
+    var k=tgKey(), nt=tok.value.trim(), ch=el('tgChat').value.trim();
+    if(nt&&!tgValidToken(nt)){notice('توكن البوت غير صحيح.');return}
+    if(ch&&!tgValidChat(ch)){notice('معرّف الشات غير صحيح.');return}
+    try{if(nt){if(!k)throw new Error();localStorage.setItem(k,nt)}}catch(e){notice('المتصفح منع حفظ التوكن.');return}
+    S.tg=Object.assign(publicTg(S.tg),{chat:ch,botName:el('tgName').value.trim()});
+    tok.value='';tok.placeholder=tgLocalToken()?'التوكن محفوظ على المتصفح ده':'الصق التوكن الجديد';
+    save();refreshBadges();notice('تم حفظ الإعدادات. التوكن محفوظ على المتصفح ده فقط.');
+  };
+  el('tgForget').onclick=function(){
+    if(!tgCan('btn.tgSave'))return;
+    try{var k=tgKey();if(k)localStorage.removeItem(k)}catch(e){notice('المتصفح منع حذف التوكن.');return}
+    tok.value='';tok.placeholder='الصق التوكن الجديد';refreshBadges();notice('اتمسح التوكن من المتصفح ده.');
+  };
+  el('tgCheck').onclick=async function(){
+    if(!tgCan('btn.tgSave'))return;
+    var tk=tok.value.trim()||tgLocalToken(), ch=el('tgChat').value.trim();
+    if(!tk||!ch){notice('حط التوكن ومعرّف الشات الأول.');return}
+    notice('جاري اختبار الاتصال…');
+    try{var bot=await telegramRequest(tk,'getMe',{});await telegramRequest(tk,'getChat',{chat_id:ch});notice('اتصلنا بالبوت @'+bot.username+' وتلجرام قبل معرّف الشات. مفيش رسالة اتبعتت.');}
+    catch(e){notice(e.message)}
   };
   el('tgKb').onclick=function(){
-    var tk=(el('tgToken').value||'').trim(), ch=(el('tgChat').value||'').trim();
-    if(!tk||!ch){modal('كيبورد الأزرار','<div class="msg warn">حط التوكن ومعرف الشات الأول.</div>');return}
-    zfetch('/api/telegram/keyboard',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tk,chat:ch})})
-      .then(function(r){return r.json()}).then(function(j){
-        if(j&&j.ok===false){modal('كيبورد الأزرار','<div class="msg warn">'+esc(j.msg||'التلجرام رفض الطلب.')+'</div>');return}
-        toast('اتبعت الكيبورد');
-      })
-      .catch(function(err){if(!keyProblem(err,'كيبورد الأزرار'))modal('كيبورد الأزرار','<div class="msg warn">الإرسال محتاج الأداة المحلية شغالة (RUN-local.bat).</div>')});
+    if(!tgCan('btn.tgKb'))return;
+    var tk=tgLocalToken(), ch=el('tgChat').value.trim();
+    if(!tk||!ch){notice('احفظ التوكن على الجهاز وحط معرّف الشات الأول.');return}
+    telegramSend(tk,ch,'أهلاً 👋',true).then(function(){toast('اتبعت الكيبورد')}).catch(function(e){telegramError('كيبورد الأزرار',e)});
   };
   el('tgReport').onclick=function(){go('daily');setTimeout(function(){if(el('dTg'))el('dTg').click()},300)};
-  zfetch('/api/status').then(function(r){return r.json()}).then(function(j){
-    if(el('tgState'))el('tgState').innerHTML='<div class="msg ok">الأداة المحلية متصلة. الإرسال جاهز.</div>';
-  }).catch(function(err){
-    if(el('tgState'))el('tgState').innerHTML='<div class="msg warn">'+(err&&err.code===401?'الأداة المحلية شغالة بس محتاجة مفتاح الأداة (تحت).':'الأداة المحلية مش شغالة، فالإرسال للتلجرام متوقف دلوقتي. الإعدادات بتتحفظ عادي، ولما تشغّل RUN-local.bat الإرسال بيشتغل.')+'</div>';
-  });
+  if(!tgCan('btn.tgSave')){tok.disabled=true;el('tgForget').hidden=true;el('tgCheck').hidden=true;}
   if(el('zkSave'))el('zkSave').onclick=function(){S.zkKey=el('zkKey').value.trim();save();toast('تم حفظ مفتاح الأداة');zkTest()};
   if(el('zkTest'))el('zkTest').onclick=function(){zkTest()};
 }
@@ -1335,6 +1365,7 @@ function start(){
  A=window.__AUTH;
  if(!A)return;
  addAdminTab();
+ if(location.hash==='#tg'&&can('tab.tg'))window.V5.go('tg');
  injectHeader();
  hideDisallowed();
  var mo=new MutationObserver(function(){hideDisallowed()});
@@ -1400,7 +1431,7 @@ window.__authReady.then(function(a){
       p_emps:(S.emps||[]),
       p_devices:(S.devices||[]),
       p_sched:(S.sched||{}),
-      p_settings:{tg:(S.tg||{}),ui:(S.ui||{})}
+      p_settings:{tg:publicTg(S.tg),ui:(S.ui||{})}
     });
   }
   function flush(){
@@ -1441,7 +1472,7 @@ window.__authReady.then(function(a){
       if(sEmps.length)S.emps=sEmps;
       if(sDevs.length)S.devices=sDevs;
       if(sSched&&Object.keys(sSched).length)S.sched=sSched;
-      if(sSet.tg){S.tg=S.tg||{};Object.keys(sSet.tg).forEach(function(k){S.tg[k]=sSet.tg[k]})}
+      if(sSet.tg)S.tg=Object.assign(publicTg(S.tg),publicTg(sSet.tg));
       if(sSet.ui){S.ui=S.ui||{};Object.keys(sSet.ui).forEach(function(k){S.ui[k]=sSet.ui[k]})}
       var seen={}, added=0;
       (S.punches||[]).forEach(function(p){seen[kp(p)]=1});
