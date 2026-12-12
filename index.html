@@ -375,6 +375,12 @@ function sendDailyTelegram(){
   telegramSend(t.token,t.chat,txt).then(function(){toast('اتبعت للتلجرام')}).catch(function(e){telegramError('إرسال التقرير للتلجرام',e)});
 }
 
+function batBox(){
+  return '<div class="row" style="margin-top:10px">'
+   +'<a class="b" href="RUN-local.bat" download="RUN-local.bat" style="display:inline-block;text-decoration:none">⬇️ تحميل RUN-local.bat</a>'
+   +'<a class="b sec" href="zk-local.py" download="zk-local.py" style="display:inline-block;text-decoration:none">⬇️ تحميل ملف الأداة zk-local.py</a></div>'
+   +'<div class="tiny" style="margin-top:6px">نزّل الملفين في نفس الفولدر على الكمبيوتر اللي على نفس شبكة الأجهزة، وبعد كده دبل كليك على RUN-local.bat. الأداة بتنزّل أي ملف ناقص لوحدها أول مرة. لو ظهر تحذير أمان من ويندوز اضغط «تشغيل».</div>';
+}
 function helperState(){
   zfetch('/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
     helperOn=true;helperInfo=j;refreshBadges();
@@ -386,7 +392,7 @@ function helperState(){
       else if(err&&err.code===403)el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي.</div>';
       else if(err&&err.code===429)el('dHelper').innerHTML='<div class="msg warn">محاولات كتير في وقت قصير. استنى دقيقة والأداة هتشتغل تاني.</div>';
       else if(location.protocol==='file:')el('dHelper').innerHTML='<div class="msg warn">انت فاتح الملف من الفولدر مباشرة. شغّل RUN-local.bat وافتح الصفحة من 127.0.0.1:8765 عشان تقدر تكلم الأجهزة. البرنامج شغال عادي كده بالاستيراد اليدوي والتقارير.</div>';
-      else el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>';
+      else el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>'+batBox();
     }
   });
 }
@@ -1612,4 +1618,4 @@ window.__authReady.then(function(a){
 
 </script>
 </body>
-</html>
+  </html>
