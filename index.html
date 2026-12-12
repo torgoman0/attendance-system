@@ -275,43 +275,10 @@ function pIndex(){
   return idx;
 }
 
-/* ================= تبويب الحضور: القائمة المختصرة ================= */
-var quickRows=[
- [['تقرير اليوم الموحد','report'],['تحميل اكسل اليوم','export']],
- [['كشف الحاضرين','present'],['كشف الغائبين','absent']],
- [['عرض الموظفين','employees'],['حركات وبصمات اليوم','punches']],
- [['تحديث فوري من الأجهزة','pull'],['حالة الأجهزة','devices']],
- [['ضبط وقت الأجهزة','time'],['مزامنة تلقائية للوقت','auto']],
- [['جدولة إعادة التشغيل','schedule'],['إعادة تشغيل الآن','reboot']]
-];
-var quickPermissions={report:['tab.daily','btn.dCalc'],export:['tab.daily','btn.dXls'],present:['tab.daily'],absent:['tab.daily'],employees:['tab.sched'],punches:['tab.search'],pull:['tab.daily','btn.dLive'],devices:['tab.devices'],time:['tab.daily','btn.dTime'],auto:['tab.devices','btn.dvAuto'],schedule:['tab.devices','btn.dvSched'],reboot:['tab.devices','btn.dvNow']};
-function quickAllowed(k){return !!quickPermissions[k]&&quickPermissions[k].every(tgCan)}
-function quickRefresh(){var box=el('quickMenu');if(!box)return;var any=false;box.querySelectorAll('[data-quick]').forEach(function(b){b.hidden=!quickAllowed(b.dataset.quick);if(!b.hidden)any=true;});box.hidden=!any;}
-function quickMarkup(){return '<div id="quickMenu" class="grp" hidden><h3>اختصارات الحضور والأجهزة</h3><div style="display:grid;gap:8px">'+quickRows.map(function(row){return '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+row.map(function(x){return '<button class="b sec" type="button" data-quick="'+x[1]+'" style="white-space:normal;min-width:0;min-height:44px;height:auto;padding:7px 5px" hidden>'+x[0]+'</button>';}).join('')+'</div>';}).join('')+'</div><div class="tiny" style="margin-top:8px">أوامر أجهزة البصمة محتاجة الأداة المحلية شغّالة. المزامنة التلقائية للوقت بتضبط الساعة دلوقتي بوقت الكمبيوتر، ومش جدولة دورية.</div></div>';}
-function quickScroll(id){var t=el(id);if(t){t.tabIndex=-1;t.focus({preventScroll:true});t.scrollIntoView({block:'start'});}}
-function quickAction(name){
-  if(!quickAllowed(name))return;
-  if(name==='employees'){go('sched');quickScroll('scQ');return;}
-  if(name==='punches'){go('search');el('sDate').value=todayKey();drawSearch();quickScroll('sDate');return;}
-  if(name==='devices'){go('devices');quickScroll('dvRows');return;}
-  if(['report','export','present','absent','pull'].includes(name)){
-    el('dDate').value=todayKey();el('dScope').value='';el('dSearch').value='';
-    el('dSub').querySelector('[data-st="'+(name==='absent'?'a':'p')+'"]').click();
-    if(name==='export'){exportDaily();return;}
-    if(name==='pull'){livePull('p');return;}
-    quickScroll(name==='report'?'dCards':'dSub');return;
-  }
-  if(!helperOn){helperState();modal('أداة البصمة المحلية','<div class="msg warn">شغّل RUN-local.bat على الكمبيوتر اللي على نفس شبكة الأجهزة وبعدها جرّب تاني.</div>');return;}
-  if(name==='time'){timeSyncDialog();return;}
-  if(name==='schedule'){rebootDialog();return;}
-  if(name==='auto'){modal('مزامنة تلقائية للوقت','<div class="msg">هيتضبط وقت الأجهزة على وقت الكمبيوتر اللي بتشتغل عليه الأداة المحلية دلوقتي.</div>',function(){if(quickAllowed('auto'))syncTime('auto');},'مزامنة الآن');return;}
-  if(name==='reboot'){modal('إعادة تشغيل الآن','<div class="msg warn">ده هيعيد تشغيل الأجهزة المفعّلة دلوقتي. متأكد؟</div>',function(){if(quickAllowed('reboot'))rebootNow();},'إعادة تشغيل الآن');}
-}
-window.refreshAttendanceShortcuts=quickRefresh;
 /* ================= tab 1: daily ================= */
 function tabDaily(p){
   var d=(S.ui&&S.ui.dailyDate)||todayKey();
-  p.innerHTML=quickMarkup()+'<div class="grp"><h3>تحديد اليوم وفلترة الحضور والغياب الموحد عبر كافة أجهزة البصمة</h3>'
+  p.innerHTML='<div class="grp"><h3>تحديد اليوم وفلترة الحضور والغياب الموحد عبر كافة أجهزة البصمة</h3>'
    +'<div class="row"><div class="fld"><label>📅 تاريخ التقرير:</label><input type="date" id="dDate" value="'+d+'"></div>'
    +'<button class="b sec" id="dToday">اليوم</button><button class="b sec" id="dYest">أمس</button>'
    +'<div class="fld"><label>🏢 نطاق الأجهزة:</label><select id="dScope"><option value="">كافة الأجهزة المفعّلة</option>'
@@ -344,8 +311,7 @@ function tabDaily(p){
   el('dLive').onclick=function(){livePull(sub)};
   el('dTime').onclick=function(){timeSyncDialog()};
   el('dReboot').onclick=function(){rebootDialog()};
-  el('quickMenu').addEventListener('click',function(e){var b=e.target.closest('[data-quick]');if(b)quickAction(b.dataset.quick);});
-  quickRefresh();drawDaily(sub); helperState();
+  drawDaily(sub); helperState();
 }
 
 function classifyDay(e,key,list){
@@ -598,7 +564,7 @@ function deviceAction(kind,payload,label){
 }
 function timeSyncDialog(){
   var m=modal('ضبط توقيت الأجهزة','<div class="msg">وقت الكمبيوتر: <b>'+new Date().toLocaleString('ar-EG')+'</b></div>'
-   +'<div class="row"><div class="fld"><label>وقت يدوي:</label><input type="datetime-local" id="tsWhen"></div></div>',function(){return false;},'تنفيذ');
+   +'<div class="row"><div class="fld"><label>وقت يدوي:</label><input type="datetime-local" id="tsWhen"></div></div>','تنفيذ');
   m.querySelector('#mOk').onclick=function(){
     var v=m.querySelector('#tsWhen').value;
     if(v){deviceAction('time',{when:v.replace('T',' ')+':00'},'ضبط الوقت يدوياً')}
@@ -612,14 +578,13 @@ function rebootDialog(){
   var m=modal('إعادة تشغيل وجدولة الأجهزة',
     '<div class="msg">جدولة موعد يومي ثابت لإعادة تشغيل الأجهزة تلقائياً. الجدولة بتتنفذ من الأداة المحلية.</div>'
    +'<label class="chk"><input type="checkbox" id="rbOn" '+(cfg.on?'checked':'')+'> تفعيل إعادة التشغيل اليومية</label>'
-   +'<div class="row" style="margin-top:8px"><div class="fld"><label>الموعد اليومي:</label><input type="time" id="rbTime" value="'+esc(cfg.time)+'"></div></div>',function(){return false;},'حفظ الجدولة');
+   +'<div class="row" style="margin-top:8px"><div class="fld"><label>الموعد اليومي:</label><input type="time" id="rbTime" value="'+esc(cfg.time)+'"></div></div>','حفظ الجدولة');
   m.querySelector('#mOk').onclick=function(){
-    var next={on:m.querySelector('#rbOn').checked,time:m.querySelector('#rbTime').value||'03:00'}, submit=m.querySelector('#mOk');
-    if(!helperOn){toast('الأداة المحلية مش متصلة؛ الجدولة ما اتحفظتش');return;}
-    submit.disabled=true;
-    zfetch('/api/reboot-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(next)})
-      .then(function(r){return r.json()}).then(function(j){if(!j||j.ok!==true)throw new Error('save');S.rebootCfg=next;save();toast('تم حفظ الجدولة في الأداة المحلية');m.remove();})
-      .catch(function(err){submit.disabled=false;if(!keyProblem(err,'جدولة إعادة التشغيل'))toast('الجدولة ما اتحفظتش في الأداة المحلية');});
+    S.rebootCfg={on:m.querySelector('#rbOn').checked,time:m.querySelector('#rbTime').value||'03:00'};
+    save();
+    if(helperOn)zfetch('/api/reboot-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.rebootCfg)}).catch(function(){});
+    toast('تم حفظ الجدولة');
+    m.remove();
   };
 }
 
@@ -704,25 +669,23 @@ function importPunches(){
 function tabSearch(p){
   p.innerHTML='<div class="grp"><h3>أدوات البحث والفلترة السريعة عبر كافة الحركات</h3>'
    +'<div class="row"><div class="fld" style="flex:1"><label>🔍 فلتر بالاسم أو الكود:</label><input id="sQ" placeholder="اكتب اسم الموظف أو الكود..."></div>'
-   +'<div class="fld"><label for="sDate">التاريخ:</label><input type="date" id="sDate"></div>'
    +'<div class="fld"><label>نوع الحركة:</label><select id="sKind"><option value="">جميع الحركات</option><option value="in">دخول فقط (Check-In)</option><option value="out">خروج فقط (Check-Out)</option></select></div>'
    +'<div class="fld"><label>جهاز البصمة:</label><select id="sDev"><option value="">كافة الأجهزة</option>'
    +devices().map(function(d){return '<option value="'+esc(d.id)+'">'+esc(d.name)+'</option>'}).join('')+'</select></div>'
    +'<button class="b sec" id="sXls">📥 تصدير نتائج البحث إلى Excel</button></div>'
    +'<div class="tiny" id="sCount">عدد الحركات المعروضة: 0</div></div>'
    +'<div id="sTable"></div>';
-  ['sQ','sKind','sDev','sDate'].forEach(function(id){el(id).addEventListener('input',drawSearch);el(id).addEventListener('change',drawSearch)});
+  ['sQ','sKind','sDev'].forEach(function(id){el(id).addEventListener('input',drawSearch);el(id).addEventListener('change',drawSearch)});
   el('sXls').onclick=function(){exportSearch()};
   drawSearch();
 }
 function searchRows(){
   var q=(el('sQ').value||'').trim().toLowerCase(), kind=el('sKind').value, dev=el('sDev').value;
-  var idx=pIndex(), out=[], selectedDay=el('sDate').value;
+  var idx=pIndex(), out=[];
   (S.emps||[]).forEach(function(e){
     if(q&&String(e.name).toLowerCase().indexOf(q)<0&&String(e.code).indexOf(q)<0)return;
     var days=idx[String(e.code)]||{};
     Object.keys(days).sort().reverse().forEach(function(d){
-      if(selectedDay&&d!==selectedDay)return;
       var list=days[d];
       list.forEach(function(x,i){
         if(dev&&x.dev!==dev)return;
@@ -1444,7 +1407,6 @@ function start(){
  if(location.hash==='#tg'&&can('tab.tg'))window.V5.go('tg');
  injectHeader();
  hideDisallowed();
- if(window.refreshAttendanceShortcuts)window.refreshAttendanceShortcuts();
  var mo=new MutationObserver(function(){hideDisallowed()});
  var pane=elx('v5pane'); if(pane)mo.observe(pane,{childList:true,subtree:true});
  if(A.member&&A.member.must_change){
