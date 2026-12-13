@@ -490,7 +490,7 @@ function wireBridge(){
  el('brDevice').onchange=function(){el('brKey').value='';pick();};el('brMode').onchange=mode;el('brDate').value=todayKey();el('brDate').max=todayKey();pick();
  if(bridgeCan())panel.hidden=false;
  el('brAdmin').hidden=!window.__AUTH?.member?.is_admin;
- var status=el('brStatus'), keyField=el('brKey'), pwField=el('brPassword'), ack=el('brAck'), dl=el('brDownload'), url=null, issued=null, verifying=false;
+ var status=el('brStatus'), keyField=el('brKey'), pwField=el('brPassword'), ack=el('brAck'), dl=el('brDownload'), url=null, verifying=false;
  function note(t){status.textContent=t;}
  function keyError(e){var codes={session_invalid:'الجلسة انتهت. اخرج وسجّل الدخول من جديد.',forbidden:'إصدار مفاتيح الربط وإلغاؤها متاح لمدير النظام بس.',not_found:'الجهاز مش موجود في الموقع. احفظ الجهاز واتأكد إن المزامنة خلصت، وبعدين جرّب تاني.',device_not_found:'الجهاز مش متزامن. احفظ الجهاز وانتظر ظهور «متزامن».',device_invalid:'اختار جهاز مسجّل ومتزامن مع الموقع.'};return codes[e.message]||'موقع الحضور ما أكدش العملية. راجع الاتصال وإعدادات الجهاز.';}
  function invalidate(){if(url)URL.revokeObjectURL(url);url=null;dl.hidden=true;dl.removeAttribute('href');}
@@ -506,7 +506,7 @@ function wireBridge(){
     if(!/^attk_[0-9a-f]{48}$/.test(j.key)||j.device_id!==d.id||!j.id)throw Error('server');
     if(el('brDevice').value!==d.id)el('brDevice').value=d.id;
     if(!panel.isConnected)return;
-    invalidate();issued={id:j.id,key:j.key,device_id:d.id};keyField.value=j.key;note('المفتاح اتحط في خانة الرفع. اقفل النافذة واضغط التحميل.');
+    invalidate();keyField.value=j.key;note('المفتاح اتحط في خانة الرفع. اقفل النافذة واضغط التحميل.');
     var m=modal('مفتاح الربط للجهاز','<p>المفتاح بيظهر مرة واحدة. اتحط في خانة التحميل. احفظ الملف على الكمبيوتر المخصص وما تشاركوش.</p><input id="brOneTime" dir="ltr" readonly aria-label="مفتاح الربط"><p>تاريخ انتهاء المفتاح: '+esc(String(j.expires_at||'').slice(0,10))+'</p>');
     m.querySelector('#brOneTime').value=j.key;
    }catch(e){note(keyError(e));status.focus();}finally{btn.disabled=false;}
@@ -538,11 +538,9 @@ function wireBridge(){
    note('جاري التأكد من مفتاح الرفع…');
    try {
    var check=await APP.rpc('att_bridge_push',{p_key:cfg.bridge_key,p_punches:[]});
-   if(!check||check.ok!==true||check.device!==cfg.device_id){
-     if(!issued||issued.key!==cfg.bridge_key||issued.device_id!==cfg.device_id||check?.error==='key_invalid'||check?.ok===true){note('مفتاح الرفع مش صالح للجهاز المحدد، أو اتلغى. اختار الجهاز الصحيح واصدر مفتاح جديد.');return;}
-     var current=await admin('admin_device_keys');
-     if(!current.keys.some(function(k){return k.id===issued.id&&k.device_id===cfg.device_id&&k.active;})){note('المفتاح مش نشط على موقع الحضور. اصدر مفتاح جديد.');return;}
-   }
+   if(check?.error==='key_invalid'){note('مفتاح الرفع مش صالح أو اتلغى. اصدر مفتاح جديد.');return;}
+   if(check?.ok!==true){note('موقع الحضور ما قدرش يتحقق من المفتاح. جرّب تاني.');return;}
+   if(check.device!==cfg.device_id){note('المفتاح لجهاز تاني. اختار الجهاز الصحيح.');return;}
    if(!panel.isConnected)return;
    if(keyField.value.trim()!==cfg.bridge_key||el('brDevice').value!==cfg.device_id||pwField.value!==pw){note('الإعدادات اتغيرت أثناء التحقق. اضغط التحميل تاني.');return;}
 
