@@ -222,7 +222,7 @@ var TABS=[
  {id:'sched',  t:'👥 مواعيد الموظفين وربط التلجرام'},
  {id:'tg',     t:'📱 ربط التلجرام وكيبورد الأزرار'}
 ];
-var cur='daily', helperOn=false, helperInfo=null;
+var cur='daily', helperOn=false, helperInfo=null, helperWhy='';
 
 function shell(){
   var host=document.createElement('div'); host.id='v5';
@@ -248,7 +248,7 @@ function go(id){
 function refreshBadges(){
   if(el('bdDev'))el('bdDev').textContent='الأجهزة: '+devices().length+' مضافة';
   if(el('bdTg')){var t=tg();el('bdTg').textContent='التلجرام: '+(t.token&&t.chat?'مربوط':'متوقف');el('bdTg').className='badge'+(t.token&&t.chat?' ok':'')}
-  if(el('bdSys')){el('bdSys').textContent='النظام: '+(helperOn?'الأداة متصلة':'جاهز');el('bdSys').className='badge '+(helperOn?'ok':'')}
+  if(el('bdSys')){var _blk=(helperWhy==='blocked'||helperWhy==='ask'||helperWhy==='inapp');el('bdSys').textContent='النظام: '+(helperOn?'الأداة متصلة':_blk?'الأداة محجوبة من المتصفح':'جاهز');el('bdSys').className='badge '+(helperOn?'ok':'')}
 }
 function modal(title,html,onOk,okText){
   var m=document.createElement('div');m.className='modal';
@@ -427,26 +427,90 @@ function batBox(){
 function dlFile(filename){
   var link=document.createElement('a');link.href=filename;link.download=filename;document.body.appendChild(link);link.click();link.remove();
 }
-function helperState(){
-  zfetch('/api/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
-    helperOn=true;helperInfo=j;refreshBadges();
-    if(el('dHelper'))el('dHelper').innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((j.status&&j.status.msg)||'جاهزة')+'). آخر سحب: '+esc((j.status&&j.status.last_sync)||'—')+'</div>';
-  }).catch(function(err){
-    helperOn=false;refreshBadges();
-    if(el('dHelper')){
-      if(err&&err.code===401)el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس محتاجة مفتاح الأداة. هاته من شباك الأداة أو من ملف local_key.txt وحطه في تاب «📱 ربط التلجرام وكيبورد الأزرار» → «مفتاح الأداة المحلية».</div>';
-      else if(err&&err.code===403)el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي.</div>';
-      else if(err&&err.code===429)el('dHelper').innerHTML='<div class="msg warn">محاولات كتير في وقت قصير. استنى دقيقة والأداة هتشتغل تاني.</div>';
-      else if(location.protocol==='file:')el('dHelper').innerHTML='<div class="msg warn">انت فاتح الملف من الفولدر مباشرة. شغّل RUN-local.bat وافتح الصفحة من 127.0.0.1:8765 عشان تقدر تكلم الأجهزة. البرنامج شغال عادي كده بالاستيراد اليدوي والتقارير.</div>';
-      else {el('dHelper').innerHTML='<div class="msg warn">الأداة المحلية مش شغالة. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>'+batBox();
-        el('helperBatDownload').onclick=function(){dlFile('RUN-local.bat')};
-        el('helperPyDownload').onclick=function(){dlFile('zk-local.py')};
-      }
-    }
+function lnaState(){
+  try{
+    if(!navigator.permissions||!navigator.permissions.query)return Promise.resolve('unknown');
+    return navigator.permissions.query({name:'local-network-access'}).then(function(s){return s.state}).catch(function(){return 'unknown'});
+  }catch(e){return Promise.resolve('unknown')}
+}
+function inAppBrowser(){
+  var u=navigator.userAgent||'';
+  return /Telegram|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger/i.test(u);
+}
+function helperProbe(){
+  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  var to=ctl?setTimeout(function(){try{ctl.abort()}catch(e){}},4000):null;
+  return zfetch('/api/status',{cache:'no-store',signal:ctl?ctl.signal:undefined})
+    .then(function(r){return r.json()})
+    .then(function(j){if(to)clearTimeout(to);return j},function(e){if(to)clearTimeout(to);throw e});
+}
+function helperCheck(){
+  return helperProbe().then(function(j){return {ok:true,info:j}}).catch(function(err){
+    if(err&&err.code===401)return {ok:false,why:'key'};
+    if(err&&err.code===403)return {ok:false,why:'origin'};
+    if(err&&err.code===429)return {ok:false,why:'rate'};
+    if(location.protocol==='file:')return {ok:false,why:'file'};
+    if(inAppBrowser())return {ok:false,why:'inapp'};
+    return lnaState().then(function(st){return {ok:false,why:st==='denied'?'blocked':st==='prompt'?'ask':'down'}});
   });
 }
+function helperFixLine(){
+  var t=(helperWhy==='blocked')?'المتصفح رافض إن الصفحة دي تكلم الأداة المحلية':'المتصفح لسه ما اداش الصفحة دي إذن إنها تكلم الأداة المحلية';
+  return t+' على <b dir="ltr">127.0.0.1</b> (إعداد «الوصول للشبكة المحلية» في كروم). لو الأداة شغالة على الكمبيوتر، الإذن ده هو اللي ناقص. ولو مش شغالة، شغّلها الأول.';
+}
+function helperFixButtons(){
+  return '<div class="row" style="margin-top:10px">'
+   +'<button class="b" id="helperRetry">🔌 اتصل بالأداة تاني</button>'
+   +'<button class="b sec" id="helperOpenLocal">🖥️ افتح البرنامج من الأداة</button></div>'
+   +'<div class="tiny" style="margin-top:6px">لو كروم سألك عن «الوصول للشبكة المحلية» اختار «السماح». ولو مش سأل: أيقونة القفل جنب العنوان ← إعدادات الموقع ← الشبكة المحلية ← السماح، وبعدها «اتصل بالأداة تاني».<br>وبديل أسرع من غير إذن: افتح البرنامج من <b dir="ltr">127.0.0.1:8765</b>.</div>';
+}
+function helperWire(){
+  var r=el('helperRetry'); if(r)r.onclick=function(){var b=this;b.disabled=true;helperState({gesture:true});setTimeout(function(){b.disabled=false},1500)};
+  var o=el('helperOpenLocal'); if(o)o.onclick=function(){window.open('http://127.0.0.1:8765/','_blank','noopener')};
+  var b1=el('helperBatDownload'); if(b1)b1.onclick=function(){dlFile('RUN-local.bat')};
+  var b2=el('helperPyDownload'); if(b2)b2.onclick=function(){dlFile('zk-local.py')};
+}
+function helperPaint(){
+  var box=el('dHelper'); if(!box)return;
+  if(helperOn){box.innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((helperInfo&&helperInfo.status&&helperInfo.status.msg)||'جاهزة')+'). آخر سحب: '+esc((helperInfo&&helperInfo.status&&helperInfo.status.last_sync)||'—')+'</div>';return}
+  if(helperWhy==='key'){box.innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس محتاجة مفتاح الأداة. هاته من شباك الأداة أو من ملف local_key.txt وحطه في تاب «📱 ربط التلجرام وكيبورد الأزرار» → «مفتاح الأداة المحلية».</div>';return}
+  if(helperWhy==='origin'){box.innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي.</div>';return}
+  if(helperWhy==='rate'){box.innerHTML='<div class="msg warn">محاولات كتير في وقت قصير. استنى دقيقة والأداة هتشتغل تاني.</div>';return}
+  if(helperWhy==='file'){box.innerHTML='<div class="msg warn">انت فاتح الملف من الفولدر مباشرة. شغّل RUN-local.bat وافتح الصفحة من 127.0.0.1:8765 عشان تقدر تكلم الأجهزة. البرنامج شغال عادي كده بالاستيراد اليدوي والتقارير.</div>';return}
+  if(helperWhy==='inapp'){box.innerHTML='<div class="msg warn">انت فاتح الصفحة من متصفح جوه تطبيق (تلجرام أو غيره)، والمتصفح ده مش بيوصّل للأداة المحلية على الكمبيوتر. افتح نفس الرابط في Chrome أو Edge على الكمبيوتر عشان السحب من الأجهزة يشتغل.</div>';return}
+  if(helperWhy==='blocked'||helperWhy==='ask'){
+    box.innerHTML='<div class="msg warn">'+helperFixLine()+'</div>'+helperFixButtons()
+      +'<div class="tiny" style="margin-top:8px">ولو الأداة أصلاً مش شغالة على الكمبيوتر، شغّلها من RUN-local.bat:</div>'+batBox();
+    helperWire();return;
+  }
+  if(helperWhy==='down'){box.innerHTML='<div class="msg warn">الأداة المحلية مش شغالة على الكمبيوتر ده. البرنامج شغال عادي بالاستيراد اليدوي، لكن سحب الحركات وضبط التوقيت وإعادة التشغيل محتاجين تشغيل RUN-local.bat على الكمبيوتر اللي في نفس شبكة الجهاز.</div>'+batBox();helperWire();return}
+  box.innerHTML='<div class="msg">بجرب أوصل للأداة المحلية…</div>';
+}
+function helperState(opts){
+  helperCheck().then(function(r){
+    helperOn=!!r.ok;helperInfo=r.ok?r.info:null;helperWhy=r.ok?'ok':r.why;
+    refreshBadges();helperPaint();
+  });
+}
+function helperNeed(title,what){
+  if(helperOn)return false;
+  helperCheck().then(function(r){
+    helperOn=!!r.ok;helperInfo=r.ok?r.info:null;helperWhy=r.ok?'ok':r.why;refreshBadges();helperPaint();
+    if(r.ok){modal(title,'<div class="msg ok">الأداة اتصلت دلوقتي. اضغط الزرار تاني.</div>');return}
+    if(r.why==='blocked'||r.why==='ask'||r.why==='inapp'){
+      modal(title,'<div class="msg warn">'+esc(what||'العملية دي')+' محتاجة الأداة المحلية، والمتصفح مانع الوصول ليها من الصفحة دي.</div><div class="msg warn">'+helperFixLine()+'</div>'+helperFixButtons());
+      helperWire();return;
+    }
+    if(r.why==='key'){keyProblem({code:401},title);return}
+    if(r.why==='origin'){keyProblem({code:403},title);return}
+    if(r.why==='rate'){keyProblem({code:429},title);return}
+    modal(title,'<div class="msg warn">'+esc(what||'العملية دي')+' محتاجة الأداة المحلية شغالة (RUN-local.bat) على كمبيوتر في نفس شبكة الأجهزة، وهي مش شغالة دلوقتي.</div>'+batBox());
+    helperWire();
+  });
+  return true;
+}
 function livePull(sub){
-  if(!helperOn){helperState();modal('سحب حركات اليوم','<div class="msg warn">الأداة المحلية مش شغالة. شغّل RUN-local.bat الأول، وبعدها اضغط الزرار تاني.</div>');return}
+  if(helperNeed('سحب حركات اليوم','السحب من الأجهزة'))return;
   zfetch('/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
     .then(function(r){return r.json()}).then(function(){return zfetch('/api/punches')})
     .then(function(r){return r.json()}).then(function(j){
@@ -634,7 +698,7 @@ function fillDevForm(){
 function testDevice(id){
   var d=devices().filter(function(x){return x.id===id})[0];
   if(!d){toast('اختار جهاز');return}
-  if(!helperOn){modal('فحص اتصال الجهاز','<div class="msg warn">فحص الاتصال محتاج الأداة المحلية شغالة (RUN-local.bat)، لأن المتصفح مش بيفتح اتصال مباشر بجهاز البصمة.</div>');return}
+  if(helperNeed('فحص اتصال الجهاز','فحص اتصال الجهاز'))return;
   zfetch('/api/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip:d.ip,port:d.port,key:d.key||''})})
     .then(function(r){return r.json()}).then(function(j){
       S._devState=S._devState||{}; S._devState[d.id]={ok:!!j.ok,msg:j.msg||''}; drawDevices();
@@ -647,7 +711,7 @@ function testAll(){
 function syncTime(mode){deviceAction('time',mode==='auto'?{}:{when:mode},'مزامنة التوقيت')}
 function rebootNow(){deviceAction('reboot',{},'إعادة تشغيل فوري')}
 function deviceAction(kind,payload,label){
-  if(!helperOn){modal(label,'<div class="msg warn">العمليات دي محتاجة الأداة المحلية شغالة (RUN-local.bat) على كمبيوتر في نفس شبكة الأجهزة.</div>');return}
+  if(helperNeed(label,'العملية دي'))return;
   zfetch('/api/device/'+kind,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})})
     .then(function(r){return r.json()}).then(function(j){modal(label,'<div class="msg '+(j.ok===false?'warn':'ok')+'">'+esc(j.msg||'تم التنفيذ')+'</div>')})
     .catch(function(err){if(!keyProblem(err,label))modal(label,'<div class="msg warn">الأداة مش شغالة أو الجهاز مش متاح.</div>')});
@@ -710,7 +774,7 @@ function tabExtract(p){
     var log=el('exLog'), sel=Object.keys(picked).filter(function(k){return picked[k]});
     log.textContent='';
     if(!sel.length){log.textContent='!! مفيش أجهزة مختارة';return}
-    if(!helperOn){log.textContent='!! الأداة المحلية مش شغالة. السحب من الأجهزة محتاج RUN-local.bat.\n\nتقدر بدل كده تستورد ملف بصمات يدوي من صفحة «استيراد البصمات».';return}
+    if(!helperOn){helperNeed('السحب من الأجهزة','السحب من الأجهزة');log.textContent='!! مش قادر أوصل للأداة المحلية من الصفحة دي. شوف التنبيه اللي فوق، أو استورد ملف بصمات يدوي من صفحة «استيراد البصمات».';return}
     log.textContent='بدأ السحب من '+sel.length+' جهاز...\n';
     zfetch('/api/pull',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
       .then(function(r){return r.json()}).then(function(){return zfetch('/api/punches')})
@@ -1058,7 +1122,7 @@ function zkTest(){
     if(err&&err.code===401){if(box)box.innerHTML='<span style="color:#F87171">المفتاح غلط أو ناقص. هاته من شباك الأداة أو من ملف local_key.txt.</span>'}
     else if(err&&err.code===429){if(box)box.innerHTML='<span style="color:#F59E0B">محاولات كتير. استنى دقيقة.</span>'}
     else if(err&&err.code===403){if(box)box.innerHTML='<span style="color:#F87171">الأداة رافضة الصفحة دي. افتح البرنامج من الأداة نفسها أو من الرابط الرسمي.</span>'}
-    else{if(box)box.innerHTML='<span style="color:#F59E0B">الأداة مش شغالة. شغّل RUN-local.bat الأول.</span>'}
+    else{if(box)box.innerHTML='<span style="color:#F59E0B">مش قادر أوصل للأداة من المتصفح. لو الأداة شغالة، اسمح للموقع بالوصول للشبكة المحلية أو افتح البرنامج من 127.0.0.1:8765.</span>'}
   });
 }
 
@@ -1132,7 +1196,7 @@ function boot(){
   var ok=TABS.filter(function(t){return t.id===h}).length>0;
   go(ok?h:'daily');
   helperState();
-  setInterval(function(){if(cur==='daily'||cur==='tg')helperState()},30000);
+  setInterval(function(){if(helperOn&&(cur==='daily'||cur==='tg'))helperState()},60000);
 }
 window.V5={parsePunchText:parsePunchText,boot:boot,go:go,shell:shell,devices:devices,tabDaily:tabDaily,tabDevices:tabDevices,tabExtract:tabExtract,tabSearch:tabSearch,tabEmp:tabEmp,tabSched:tabSched,tabTg:tabTg,mergePunches:mergePunches};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
@@ -1736,4 +1800,4 @@ window.__authReady.then(function(a){
 
 </script>
 </body>
-   </html>
+  </html>
