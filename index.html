@@ -222,7 +222,7 @@ var TABS=[
  {id:'sched',  t:'👥 مواعيد الموظفين وربط التلجرام'},
  {id:'tg',     t:'📱 ربط التلجرام وكيبورد الأزرار'}
 ];
-var cur='daily', helperOn=false, helperInfo=null, helperWhy='';
+var cur='daily', helperOn=false, helperInfo=null, helperWhy='', bridgeAlive=false, bridgeLast=null, bridgeAt=0, bridgeBusy=null;
 
 function shell(){
   var host=document.createElement('div'); host.id='v5';
@@ -248,7 +248,7 @@ function go(id){
 function refreshBadges(){
   if(el('bdDev'))el('bdDev').textContent='الأجهزة: '+devices().length+' مضافة';
   if(el('bdTg')){var t=tg();el('bdTg').textContent='التلجرام: '+(t.token&&t.chat?'مربوط':'متوقف');el('bdTg').className='badge'+(t.token&&t.chat?' ok':'')}
-  if(el('bdSys')){var _blk=(helperWhy==='blocked'||helperWhy==='ask'||helperWhy==='inapp');el('bdSys').textContent='النظام: '+(helperOn?'الأداة متصلة':_blk?'الأداة محجوبة من المتصفح':'جاهز');el('bdSys').className='badge '+(helperOn?'ok':'')}
+  if(el('bdSys')){var _blk=(helperWhy==='blocked'||helperWhy==='ask'||helperWhy==='inapp');var _txt=helperOn?'الأداة متصلة':bridgeAlive?'الجسر شغال':_blk?'الأداة محجوبة من المتصفح':'جاهز';el('bdSys').textContent='النظام: '+_txt;el('bdSys').className='badge '+((helperOn||bridgeAlive)?'ok':'')}
 }
 function modal(title,html,onOk,okText){
   var m=document.createElement('div');m.className='modal';
@@ -470,9 +470,39 @@ function helperWire(){
   var b1=el('helperBatDownload'); if(b1)b1.onclick=function(){dlFile('RUN-local.bat')};
   var b2=el('helperPyDownload'); if(b2)b2.onclick=function(){dlFile('zk-local.py')};
 }
+function bridgeAge(){
+  if(!bridgeLast)return '';
+  var m=Math.max(0,Math.round((Date.now()-bridgeLast.t)/60000));
+  return m<1?'أقل من دقيقة':m+' دقيقة';
+}
+function bridgeActivity(){
+  var now=Date.now();
+  if(bridgeAt&&now-bridgeAt<60000)return Promise.resolve(bridgeLast);
+  if(bridgeBusy)return bridgeBusy;
+  if(!window.__AUTH||!window.__AUTH.member||!window.__AUTH.member.is_admin)return Promise.resolve(null);
+  bridgeBusy=APP.rpc('admin_audit',{p_token:APP.authToken(),p_limit:200}).then(function(j){
+    bridgeAt=Date.now();bridgeBusy=null;
+    if(!j||j.ok!==true||!j.rows)return null;
+    var best=null;
+    j.rows.forEach(function(r){
+      var a=String(r.action||'');
+      if(a!=='bridge_punch'&&a!=='bridge_roster')return;
+      var t=Date.parse(r.at);
+      if(!t)return;
+      if(!best||t>best.t)best={t:t,action:a};
+    });
+    bridgeLast=(best&&(Date.now()-best.t)<3600000)?best:null;
+    return bridgeLast;
+  }).catch(function(){bridgeAt=Date.now();bridgeBusy=null;return null});
+  return bridgeBusy;
+}
 function helperPaint(){
   var box=el('dHelper'); if(!box)return;
-  if(helperOn){box.innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((helperInfo&&helperInfo.status&&helperInfo.status.msg)||'جاهزة')+'). آخر سحب: '+esc((helperInfo&&helperInfo.status&&helperInfo.status.last_sync)||'—')+'</div>';return}
+  if(helperOn){box.innerHTML='<div class="msg ok">الأداة المحلية متصلة ('+esc((helperInfo&&helperInfo.status&&helperInfo.status.msg)||'جاهزة')+'). آخر سحب: '+esc((helperInfo&&helperInfo.status&&helperInfo.status.last_sync)||'—')+'</div>'+(bridgeAlive?'<div class="msg ok">والجسر بيرفع على السيرفر كمان — آخر نشاط من '+bridgeAge()+' ('+esc(bridgeLast.action)+').</div>':'');return}
+  if(helperWhy==='bridge'){box.innerHTML='<div class="msg ok">الجسر شغال وبيرفع على السيرفر — آخر نشاط من '+bridgeAge()+' ('+esc(bridgeLast.action)+'). الحضور بيوصل السيرفر من غير ما الصفحة تحتاج توصل للأداة المحلية.</div>'
+    +'<div class="tiny" style="margin-top:6px">الأوامر المباشرة على الأجهزة (سحب حركات فوري، ضبط التوقيت، إعادة التشغيل) بتنفذها الأداة المحلية، فلو محتاجها افتح البرنامج من 127.0.0.1:8765.</div>'
+    +'<div class="row" style="margin-top:8px"><button class="b sec" id="helperOpenLocal">🖥️ افتح البرنامج من الأداة</button></div>';
+    helperWire();return}
   if(helperWhy==='key'){box.innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس محتاجة مفتاح الأداة. هاته من شباك الأداة أو من ملف local_key.txt وحطه في تاب «📱 ربط التلجرام وكيبورد الأزرار» → «مفتاح الأداة المحلية».</div>';return}
   if(helperWhy==='origin'){box.innerHTML='<div class="msg warn">الأداة المحلية شغالة، بس رافضة الصفحة دي. افتح البرنامج من الأداة نفسها (127.0.0.1:8765) أو من الرابط الرسمي.</div>';return}
   if(helperWhy==='rate'){box.innerHTML='<div class="msg warn">محاولات كتير في وقت قصير. استنى دقيقة والأداة هتشتغل تاني.</div>';return}
@@ -487,9 +517,20 @@ function helperPaint(){
   box.innerHTML='<div class="msg">بجرب أوصل للأداة المحلية…</div>';
 }
 function helperState(opts){
-  helperCheck().then(function(r){
-    helperOn=!!r.ok;helperInfo=r.ok?r.info:null;helperWhy=r.ok?'ok':r.why;
-    refreshBadges();helperPaint();
+  bridgeActivity().then(function(b){
+    bridgeAlive=!!b;
+    if(bridgeAlive){
+      helperOn=false;helperWhy='bridge';refreshBadges();helperPaint();
+      lnaState().then(function(st){
+        if(st!=='granted'&&!local())return;
+        helperCheck().then(function(r){if(r.ok){helperOn=true;helperInfo=r.info;helperWhy='ok';refreshBadges();helperPaint()}});
+      });
+      return;
+    }
+    helperCheck().then(function(r){
+      helperOn=!!r.ok;helperInfo=r.ok?r.info:null;helperWhy=r.ok?'ok':r.why;
+      refreshBadges();helperPaint();
+    });
   });
 }
 function helperNeed(title,what){
@@ -498,7 +539,8 @@ function helperNeed(title,what){
     helperOn=!!r.ok;helperInfo=r.ok?r.info:null;helperWhy=r.ok?'ok':r.why;refreshBadges();helperPaint();
     if(r.ok){modal(title,'<div class="msg ok">الأداة اتصلت دلوقتي. اضغط الزرار تاني.</div>');return}
     if(r.why==='blocked'||r.why==='ask'||r.why==='inapp'){
-      modal(title,'<div class="msg warn">'+esc(what||'العملية دي')+' محتاجة الأداة المحلية، والمتصفح مانع الوصول ليها من الصفحة دي.</div><div class="msg warn">'+helperFixLine()+'</div>'+helperFixButtons());
+      var lead=bridgeAlive?('الجسر شغال وبياناته بتوصل السيرفر (آخر نشاط من '+bridgeAge()+'). بس '+esc(what||'العملية دي')+' بتنفذها الأداة المحلية مباشرة، والمتصفح مانع الوصول ليها من الصفحة دي.'):(esc(what||'العملية دي')+' محتاجة الأداة المحلية، والمتصفح مانع الوصول ليها من الصفحة دي.');
+      modal(title,'<div class="msg warn">'+lead+'</div><div class="msg warn">'+helperFixLine()+'</div>'+helperFixButtons());
       helperWire();return;
     }
     if(r.why==='key'){keyProblem({code:401},title);return}
