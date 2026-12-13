@@ -473,7 +473,10 @@ function helperWire(){
 function bridgeAge(){
   if(!bridgeLast)return '';
   var m=Math.max(0,Math.round((Date.now()-bridgeLast.t)/60000));
-  return m<1?'أقل من دقيقة':m+' دقيقة';
+  if(m<1)return 'أقل من دقيقة';
+  if(m<60)return m+' دقيقة';
+  var h=Math.floor(m/60),r=m%60;
+  return r?(h+' ساعة و'+r+' دقيقة'):(h+' ساعة');
 }
 function bridgeActivity(){
   var now=Date.now();
@@ -491,7 +494,7 @@ function bridgeActivity(){
       if(!t)return;
       if(!best||t>best.t)best={t:t,action:a};
     });
-    bridgeLast=(best&&(Date.now()-best.t)<3600000)?best:null;
+    bridgeLast=(best&&(Date.now()-best.t)<7200000)?best:null;
     return bridgeLast;
   }).catch(function(){bridgeAt=Date.now();bridgeBusy=null;return null});
   return bridgeBusy;
@@ -1842,4 +1845,4 @@ window.__authReady.then(function(a){
 
 </script>
 </body>
-  </html>
+    </html>
